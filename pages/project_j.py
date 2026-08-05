@@ -2013,21 +2013,26 @@ window.addEventListener('keydown',(e)=>{
   keys.add(code);
   const p=activePlayer();
   const hasBall = ball.owner===p;
+  const incoming = !hasBall && ball.intended===p;
   if(code==='KeyD'){
     if(p.isGK && !hasBall){ doGKPunch(p); }
     else if(hasBall){ chargingShot=true; chargeStart=now(); }
+    else if(incoming){ pendingOneTouch={type:'shot', until:now()+0.6}; }
     else { attemptStandingTackle(p); }
   } else if(code==='KeyA'){
     if(p.isGK && hasBall){ doGKLongKick(p); }
     else if(hasBall){ doLongOrCross(p); }
+    else if(incoming){ pendingOneTouch={type:'cross', until:now()+0.6}; }
     else { attemptSlideTackle(p); }
   } else if(code==='KeyS'){
     if(p.isGK && hasBall){ doGKShortThrow(p); }
     else if(hasBall){ doShortPass(p); }
+    else if(incoming){ pendingOneTouch={type:'pass', until:now()+0.6}; }
     else { switchPlayer(); }
   } else if(code==='KeyW'){
     if(p.isGK){ p.rushBoost=true; }
     else if(hasBall){ doThroughPass(p); }
+    else if(incoming){ pendingOneTouch={type:'through', until:now()+0.6}; }
   } else if(code==='KeyQ'){
     if(hasBall){ doCallRun(p); }
     else { const c=designatedChaser('B'); if(c) c.pressUntil=now()+1.0; }
@@ -2060,6 +2065,7 @@ window.addEventListener('keyup',(e)=>{
 });
 
 let switchLockUntil=0;
+let pendingOneTouch=null;
 let autoSwitchCooldown=0;
 function switchPlayer(){
   if(now()<switchLockUntil) return;
@@ -2365,7 +2371,64 @@ function ballStep(dt){
       touchLog.push({x:bestP.x,y:bestP.y,team:bestP.team});
       if(touchLog.length>500) touchLog.shift();
       if(ball.lastPasser && ball.lastPasser.team!==bestP.team) ball.lastPasser=null;
+
+      if(bestP===activePlayer() && pendingOneTouch && now()<pendingOneTouch.until){
+        const act=pendingOneTouch.type;
+        pendingOneTouch=null;
+        if(act==='pass') doShortPass(bestP);
+        else if(act==='through') doThroughPass(bestP);
+        else if(act==='cross') doLongOrCross(bestP);
+        else if(act==='shot') doShoot(bestP, 0.55);
+      } else if(bestP===activePlayer()){
+        pendingOneTouch=null;
+      }
     }
+  } else {
+    attemptHeaderCapture();
+  }
+}
+
+function attemptHeaderCapture(){
+  let bestP=null,bestD=1e9;
+  for(const p of players){
+    if(now()<p.stumbleUntil || p.sentOff) continue;
+    const d=dist(p,ball);
+    if(d<22 && d<bestD){ bestD=d; bestP=p; }
+  }
+  if(!bestP) return;
+  const goalX = bestP.team==='B'? GOAL_R_X : GOAL_L_X;
+  const distGoal = Math.abs(goalX-bestP.x);
+  const isHumanControlled = bestP===activePlayer();
+  const wantsHeaderShot = isHumanControlled? keys.has('KeyD') : (distGoal<230 && Math.random()<0.55);
+
+  ball.owner=null; ball.z=Math.max(ball.z,20); ball.intended=null;
+  touchLog.push({x:bestP.x,y:bestP.y,team:bestP.team});
+  if(touchLog.length>500) touchLog.shift();
+
+  if(distGoal<230 && wantsHeaderShot){
+    const off=(Math.random()*30-15);
+    const aimY=clamp(CY+off, GY0+22, GY1-22);
+    const dx=goalX-bestP.x, dy=aimY-bestP.y, d=Math.hypot(dx,dy)||1;
+    const headerAcc = 0.6+(bestP.attrs.shoot/99)*0.3;
+    const spd=(430+Math.random()*180)*headerAcc;
+    ball.vx=dx/d*spd; ball.vy=dy/d*spd; ball.vz=-40; ball.z=Math.max(ball.z,18);
+    ball.shotBy=bestP; ball.dangerChecked=false; ball.lofted=0;
+    ball.assistCandidate = (ball.lastPasser && ball.lastPasser!==bestP && ball.lastPasser.team===bestP.team) ? ball.lastPasser : null;
+    if(bestP.team==='B') stats.shots++;
+    addFloat(bestP.x,bestP.y-24,'헤더슛!','#ff4757');
+    commentate(bestP.team==='B'? '🎯 헤더로 골문을 노립니다!' : '⚠️ 상대의 헤더 슈팅!');
+  } else if(bestP.role==='DF' || distGoal>400){
+    const dir = bestP.team==='B'? -1:1;
+    const cx=clamp(bestP.x+dir*220,H0+40,H1-40), cy=CY+(Math.random()*200-100);
+    kickTo(cx,cy,380,true);
+    ball.lastPasser=null;
+    addFloat(bestP.x,bestP.y-22,'클리어!','#8899aa');
+    if(bestP.team==='B') commentate('🛡️ 헤더로 위험 지역을 걷어냅니다.');
+  } else {
+    const t=bestThroughTarget(bestP)||pickNearMate(bestP);
+    kickTo(t.x,t.y,300,false);
+    ball.intended=t; ball.lastPasser=bestP;
+    addFloat(bestP.x,bestP.y-22,'헤더 연결','#0bdc6b');
   }
 }
 
