@@ -136,7 +136,8 @@ html,body{width:100%;height:900px;overflow:hidden;background:radial-gradient(ell
     방향키 이동 &nbsp;|&nbsp; <b>E</b> 스프린트 &nbsp;|&nbsp; <b>Shift+방향</b> 스킬무브<br>
     <span style="color:#2ea8ff;">[공격]</span> <b>S</b>패스 <b>W</b>스루패스 <b>A</b>롱/크로스 <b>D</b>슛(홀드) <b>Q</b>선수호출 <b>C</b>볼보호<br>
     <span style="color:#ff4757;">[수비]</span> <b>D</b>스탠딩태클 <b>A</b>슬라이딩 <b>S</b>선수변경 <b>Q</b>압박 <b>C</b>조키<br>
-    <span style="color:#ffd400;">[GK]</span> <b>A</b>멀리차기 <b>S</b>짧게던지기 <b>D</b>펀칭 <b>W</b>돌진
+    <span style="color:#ffd400;">[GK]</span> <b>A</b>멀리차기 <b>S</b>짧게던지기 <b>D</b>펀칭 <b>W</b>돌진<br>
+    <span style="color:#0bdc6b;">[공중볼]</span> 크로스 도착 시 <b>D</b> 헤더슛 / <b>S</b> 헤더연결 · 원터치 입력 버퍼 지원
   </div>
   <div id="kg-toggle">⌨ 키 숨기기</div>
 
@@ -187,6 +188,21 @@ const GY0=401, GY1=639; // goal mouth
 const GOAL_L_X=H0, GOAL_R_X=H1;
 const MATCH_TIME=180;
 const CX=(H0+H1)/2, CY=(V0+V1)/2;
+let sidesSwapped=false;
+let kickoffTeam='B', kickoffProtected=false, kickoffPassMade=false;
+let restartLockUntil=0;
+let playStyle='balanced'; // possession | balanced | direct | counter
+let pressStyle='mid';     // low | mid | high
+let pendingMatchOppLabel='RED (AI)';
+function attackDir(team){ return (team==='B'?1:-1) * (sidesSwapped?-1:1); }
+function attackGoalX(team){ return attackDir(team)>0 ? GOAL_R_X : GOAL_L_X; }
+function ownGoalX(team){ return attackDir(team)>0 ? GOAL_L_X : GOAL_R_X; }
+function otherTeam(team){ return team==='B'?'R':'B'; }
+function defendingTeamAtGoalX(x){
+  if(x===GOAL_L_X) return ownGoalX('B')===GOAL_L_X?'B':'R';
+  return ownGoalX('B')===GOAL_R_X?'B':'R';
+}
+
 
 function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
 function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y);}
@@ -216,7 +232,17 @@ const FORMATIONS = {
     slots:[ {x:.06,y:.50},
       {x:.19,y:.16},{x:.17,y:.38},{x:.17,y:.62},{x:.19,y:.84},
       {x:.44,y:.30},{x:.40,y:.50},{x:.44,y:.70},
-      {x:.78,y:.20},{x:.80,y:.50},{x:.78,y:.80} ] }
+      {x:.78,y:.20},{x:.80,y:.50},{x:.78,y:.80} ] },
+  '4-2-3-1': { roles:['GK','DF','DF','DF','DF','MF','MF','MF','MF','MF','FW'],
+    slots:[ {x:.06,y:.50},
+      {x:.19,y:.14},{x:.17,y:.38},{x:.17,y:.62},{x:.19,y:.86},
+      {x:.38,y:.40},{x:.38,y:.60},
+      {x:.60,y:.18},{x:.58,y:.50},{x:.60,y:.82},{x:.80,y:.50} ] },
+  '3-5-2': { roles:['GK','DF','DF','DF','MF','MF','MF','MF','MF','FW','FW'],
+    slots:[ {x:.06,y:.50},
+      {x:.18,y:.28},{x:.16,y:.50},{x:.18,y:.72},
+      {x:.42,y:.10},{x:.40,y:.34},{x:.38,y:.50},{x:.40,y:.66},{x:.42,y:.90},
+      {x:.76,y:.38},{x:.76,y:.62} ] }
 };
 const FORM = FORMATIONS['4-4-2'].slots; // 하위호환용 기본 참조
 
@@ -294,16 +320,27 @@ let wcState=null;
 let leagueState = SAVED_LEAGUE && SAVED_LEAGUE.teams ? SAVED_LEAGUE : null;
 
 function placeAtKickoff(arr, team){
+  const dir=attackDir(team);
   for(const p of arr){
-    let x = H0+p.baseFx*(H1-H0);
-    x = team==='B'? Math.min(x, CX-6) : Math.max(x, CX+6);
-    p.x = x;
-    p.y = V0+p.baseFy*(V1-V0);
-    p.vx=0; p.vy=0; p.facing={x:team==='B'?1:-1,y:0};
+    const fx=sidesSwapped?1-p.baseFx:p.baseFx;
+    let x=H0+fx*(H1-H0);
+    x=dir>0?Math.min(x,CX-8):Math.max(x,CX+8);
+    p.x=x; p.y=V0+p.baseFy*(V1-V0);
+    p.vx=0; p.vy=0; p.facing={x:dir,y:0};
     p.shielding=false; p.jockeying=false; p.aiState='HOLD';
     p.runUntil=0; p.pressUntil=0; p.stumbleUntil=0; p.skillEvadeUntil=0;
     p.stamina=100;
   }
+}
+function prepareKickoff(team){
+  kickoffTeam=team; kickoffProtected=true; kickoffPassMade=false;
+  const arr=team==='B'?blue:red, dir=attackDir(team);
+  const fw=arr.filter(p=>!p.sentOff&&!p.isGK).sort((a,b)=>Math.abs(a.x-CX)-Math.abs(b.x-CX));
+  if(fw[0]){ fw[0].x=CX-dir*7; fw[0].y=CY; fw[0].facing={x:dir,y:0}; }
+  if(fw[1]){ fw[1].x=CX-dir*38; fw[1].y=CY+(fw[1].baseFy<.5?-34:34); }
+  ball.x=CX; ball.y=CY; ball.z=0; ball.vx=0; ball.vy=0; ball.vz=0;
+  ball.owner=fw[0]||null; ball.intended=null; ball.lastPasser=null; ball.lastTouchTeam=team;
+  freezeUntil=now()+0.7;
 }
 
 function resetKickoff(){
@@ -311,7 +348,7 @@ function resetKickoff(){
   if(!red || !red.length) red=makeTeam('R', opponentOVR, '4-4-2');
   placeAtKickoff(blue,'B'); placeAtKickoff(red,'R');
   players=[...blue,...red];
-  ball={x:CX,y:CY,vx:0,vy:0,z:0,vz:0,owner:null,intended:null,dangerChecked:false,lofted:0,spin:0,trail:[],lastPasser:null,shotBy:null,assistCandidate:null,curveStrength:0,curveDir:0};
+  ball={x:CX,y:CY,vx:0,vy:0,z:0,vz:0,owner:null,intended:null,dangerChecked:false,lofted:0,spin:0,trail:[],lastPasser:null,lastTouchTeam:null,shotBy:null,assistCandidate:null,curveStrength:0,curveDir:0};
   activeBlueIdx=6;
   freezeUntil=now()+0.8;
   camInit=false;
@@ -326,18 +363,21 @@ function fullReset(){
   resetKickoff();
   score={B:0,R:0};
   timeLeft=MATCH_TIME;
+  sidesSwapped=false;
   gameState='playing';
   possAcc={b:1,r:1};
   stats={shots:0, tackles:0, passOk:0, passTry:0, fouls:{B:0,R:0}};
   particles=[]; floatTexts=[];
   touchLog=[];
-  tactic='balanced';
   adaptCheckAt=now()+8;
   halftimeDone=false;
   subsUsedThisMatch=0;
   benchUsedIds=new Set();
   updateCardHUD();
-  commentate('🎙️ 킥오프! 경기가 시작됩니다.');
+  const tagEl=document.getElementById('tactic-tag');
+  if(tagEl) tagEl.textContent=tactic==='attacking'?'공격적':(tactic==='defensive'?'수비적':'균형');
+  prepareKickoff('B');
+  commentate('🎙️ 킥오프! 첫 패스 전까지 상대는 중앙선을 넘거나 볼을 탈취할 수 없습니다.');
 }
 
 const keys=new Set();
@@ -346,19 +386,24 @@ let shiftDown=false;
 function activePlayer(){ return blue[activeBlueIdx]; }
 
 function inOwnBox(p,team){
-  if(team==='B') return p.x<H0+240 && p.y>GY0-123 && p.y<GY1+123;
+  if(ownGoalX(team)===GOAL_L_X) return p.x<H0+240 && p.y>GY0-123 && p.y<GY1+123;
   return p.x>H1-240 && p.y>GY0-123 && p.y<GY1+123;
 }
 
 function slotPos(p){
   const ballFx=clamp((ball.x-H0)/(H1-H0),0,1);
   let shift=(ballFx-0.5)*0.16;
+  if(sidesSwapped) shift*=-1;
   const mul = p.isGK?0.08 : (p.role==='DF'?0.65 : p.role==='FW'?1.25 : 1.0);
   let tacticShift = 0;
   if(p.team==='B' && !p.isGK){
     tacticShift = tactic==='attacking'? 0.05 : (tactic==='defensive'? -0.05 : 0);
+    if(pressStyle==='high') tacticShift+=0.025;
+    if(pressStyle==='low') tacticShift-=0.025;
   }
-  const fx=clamp(p.baseFx + shift*mul + tacticShift,0.04,0.96);
+  const baseFx=sidesSwapped?1-p.baseFx:p.baseFx;
+  const signedTactic=attackDir(p.team)>0?tacticShift:-tacticShift;
+  const fx=clamp(baseFx + shift*mul + signedTactic,0.04,0.96);
   return {x:H0+fx*(H1-H0), y:V0+p.baseFy*(V1-V0)};
 }
 
@@ -438,14 +483,14 @@ function bestShortPassTarget(passer){
     const d=dist(passer,m);
     if(d>240) continue;
     const open=openness(passer,m);
-    const fwd=(m.x-passer.x)*(passer.team==='B'?1:-1);
+    const fwd=(m.x-passer.x)*attackDir(passer.team);
     const score = open*1.35 + fwd*0.28 - d*0.14;
     if(score>bestScore){bestScore=score;best=m;}
   }
   return best;
 }
 function bestThroughTarget(passer){
-  const dir=passer.team==='B'?1:-1;
+  const dir=attackDir(passer.team);
   let best=null,bestScore=-1e9;
   for(const m of mates(passer.team,passer)){
     const space=spaceInFront(m,dir);
@@ -500,52 +545,58 @@ function applyPassError(passer,x,y){
   const inacc=passInaccuracy(passer);
   return { x: x+(Math.random()*2-1)*46*inacc, y: y+(Math.random()*2-1)*46*inacc };
 }
-function isOffside(team, receiverX){
-  const opp = team==='B'? red:blue;
-  let lastLineX = team==='B'? -Infinity : Infinity;
-  for(const o of opp){
-    if(o.isGK) continue;
-    if(team==='B'){ if(o.x>lastLineX) lastLineX=o.x; }
-    else { if(o.x<lastLineX) lastLineX=o.x; }
-  }
-  return team==='B'? receiverX>lastLineX : receiverX<lastLineX;
+function isOffside(team, receiverX, ballX){
+  const dir=attackDir(team);
+  const opp=(team==='B'?red:blue).filter(o=>!o.sentOff).map(o=>o.x).sort((a,b)=>dir>0?b-a:a-b);
+  if(opp.length<2) return false;
+  if(dir>0 && receiverX<=CX) return false;
+  if(dir<0 && receiverX>=CX) return false;
+  const bx=ballX===undefined?ball.x:ballX;
+  if((receiverX-bx)*dir<=1) return false;
+  return (receiverX-opp[1])*dir>1;
+}
+function whistleOffside(passer,receiver){
+  if(!receiver || !isOffside(passer.team,receiver.x,passer.x)) return false;
+  const defending=otherTeam(passer.team), opp=nearestOnTeamToBall(defending,true,null);
+  ball.owner=opp; ball.x=receiver.x; ball.y=receiver.y; ball.vx=0; ball.vy=0; ball.vz=0; ball.z=0;
+  ball.intended=null; ball.lastPasser=null; ball.lastTouchTeam=defending;
+  freezeUntil=now()+0.65;
+  addFloat(receiver.x,receiver.y-24,'OFFSIDE','#ff4757');
+  commentate('🚩 오프사이드! 부심의 깃발이 올라갑니다.');
+  return true;
 }
 
 function doShortPass(passer){
   const t=bestShortPassTarget(passer)||pickNearMate(passer);
+  if(whistleOffside(passer,t)) return;
   const pt=applyPassError(passer,t.x,t.y);
   kickTo(pt.x,pt.y,290,false);
-  ball.intended=t; ball.lastPasser=passer;
+  ball.intended=t; ball.lastPasser=passer; ball.lastTouchTeam=passer.team;
+  if(kickoffProtected && passer.team===kickoffTeam){ kickoffPassMade=true; kickoffProtected=false; }
   stats.passTry++; if(passer.team==='B' && Math.hypot(pt.x-t.x,pt.y-t.y)<12) stats.passOk++;
   addFloat(passer.x,passer.y-22,'PASS','#2ea8ff');
   if(passer===activePlayer()) autoSwitchCooldown=now()+0.55;
 }
 function doThroughPass(passer){
   const t=bestThroughTarget(passer)||pickNearMate(passer);
-  const dir=passer.team==='B'?1:-1;
+  const dir=attackDir(passer.team);
+  if(whistleOffside(passer,t)) return;
   const targetX=t.x+dir*72;
-  if(isOffside(passer.team, targetX)){
-    addFloat(t.x, t.y-26, 'OFFSIDE!', '#ff4757');
-    commentate('🚩 오프사이드! 판정이 무효로 돌아갑니다.');
-    const opp=nearestOpponent(passer);
-    ball.owner = opp || null;
-    ball.x=passer.x; ball.y=passer.y; ball.vx=0; ball.vy=0; ball.vz=0; ball.z=0;
-    ball.intended=null; ball.lastPasser=null;
-    return;
-  }
-  const pt=applyPassError(passer, targetX, t.y);
-  kickTo(pt.x, pt.y, 360, false);
+  const pt=applyPassError(passer,targetX,t.y);
+  kickTo(pt.x,pt.y,360,false);
   t.runUntil=now()+1.3;
-  ball.intended=t; ball.lastPasser=passer;
+  ball.intended=t; ball.lastPasser=passer; ball.lastTouchTeam=passer.team;
+  if(kickoffProtected && passer.team===kickoffTeam){ kickoffPassMade=true; kickoffProtected=false; }
   stats.passTry++;
   addFloat(passer.x,passer.y-22,'THROUGH!','#ffd400');
-  if(passer===activePlayer()) autoSwitchCooldown=now()+0.55;
+  if(passer===activePlayer()) autoSwitchCooldown=now()+0.3;
 }
 function doLongOrCross(passer){
-  const nearByline = passer.team==='B' ? passer.x>H1-352 : passer.x<H0+352;
+  const dir=attackDir(passer.team);
+  const nearByline = dir>0 ? passer.x>H1-352 : passer.x<H0+352;
   ball.lastPasser=passer;
   if(nearByline){
-    const bx = passer.team==='B'? H1-30 : H0+30;
+    const bx = dir>0? H1-30 : H0+30;
     const by = CY + (Math.random()*70-35);
     const pt=applyPassError(passer,bx,by);
     kickTo(pt.x,pt.y,390,true);
@@ -557,11 +608,13 @@ function doLongOrCross(passer){
     addFloat(passer.x,passer.y-22,'LONG BALL','#ff8c42');
   }
   ball.intended=null;
+  ball.lastTouchTeam=passer.team;
+  if(kickoffProtected && passer.team===kickoffTeam){ kickoffPassMade=true; kickoffProtected=false; }
   stats.passTry++;
   if(passer===activePlayer()) autoSwitchCooldown=now()+0.55;
 }
 function doShoot(passer,power){
-  const goalX = passer.team==='B'? GOAL_R_X : GOAL_L_X;
+  const goalX = attackGoalX(passer.team);
   const shootMul = 0.84 + (passer.attrs.shoot/99)*0.32;
   const inaccuracy = (99-passer.attrs.shoot)/99;
   const off=(passer.facing.y||0)*36 + (Math.random()*18-9)*(1+inaccuracy*1.6);
@@ -569,7 +622,8 @@ function doShoot(passer,power){
   const dx=goalX-passer.x, dy=aimY-passer.y, d=Math.hypot(dx,dy)||1;
   const spd=(470+power*350)*shootMul;
   ball.vx=dx/d*spd; ball.vy=dy/d*spd; ball.vz=0; ball.z=0;
-  ball.owner=null; ball.shotBy=passer; ball.dangerChecked=false; ball.lofted=0;
+  ball.owner=null; ball.shotBy=passer; ball.dangerChecked=false; ball.lofted=0; ball.lastTouchTeam=passer.team;
+  if(kickoffProtected && passer.team===kickoffTeam){ kickoffPassMade=true; kickoffProtected=false; }
   ball.assistCandidate = (ball.lastPasser && ball.lastPasser!==passer && ball.lastPasser.team===passer.team) ? ball.lastPasser : null;
 
   const curveKeyDir = (passer===activePlayer() && keys.has('ArrowLeft'))? -1 : ((passer===activePlayer() && keys.has('ArrowRight'))? 1 : 0);
@@ -591,17 +645,18 @@ function doCallRun(passer){
 function doGKLongKick(gk){
   const t=bestThroughTarget(gk)||pickNearMate(gk);
   kickTo(t.x,t.y,440,true);
-  ball.lastPasser=gk;
+  ball.lastPasser=gk; ball.lastTouchTeam=gk.team;
   addFloat(gk.x,gk.y-22,'GK KICK','#ffd400');
 }
 function doGKShortThrow(gk){
   const t=pickNearMate(gk);
   kickTo(t.x,t.y,250,false);
-  ball.lastPasser=gk;
+  ball.lastPasser=gk; ball.lastTouchTeam=gk.team;
   addFloat(gk.x,gk.y-22,'THROW','#ffd400');
 }
 function doGKPunch(gk){
-  ball.vx = -ball.vx*1.1 + (gk.team==='B'?220:-220);
+  ball.vx = -ball.vx*1.1 + attackDir(gk.team)*220;
+  ball.lastTouchTeam=gk.team;
   ball.vy = (Math.random()-0.5)*420;
   ball.owner=null; ball.dangerChecked=true; ball.lastPasser=null;
   addFloat(gk.x,gk.y-22,'PUNCH!','#ffd400');
@@ -778,6 +833,8 @@ function renderFriendlySetup(){
     <div class="diff-grid">
       <div class="opt-btn ${userFormation==='4-4-2'?'sel':''}" data-action="pick_formation" data-form="4-4-2"><b>4-4-2</b>균형형</div>
       <div class="opt-btn ${userFormation==='4-3-3'?'sel':''}" data-action="pick_formation" data-form="4-3-3"><b>4-3-3</b>공격형</div>
+      <div class="opt-btn ${userFormation==='4-2-3-1'?'sel':''}" data-action="pick_formation" data-form="4-2-3-1"><b>4-2-3-1</b>점유형</div>
+      <div class="opt-btn ${userFormation==='3-5-2'?'sel':''}" data-action="pick_formation" data-form="3-5-2"><b>3-5-2</b>중원형</div>
     </div>
     <div class="meta-sub" style="margin:10px 0 6px;color:#fff;font-weight:800;">난이도</div>
     <div class="diff-grid">
@@ -1638,6 +1695,8 @@ function renderCareerHub(){
     <div class="diff-grid">
       <div class="opt-btn ${userFormation==='4-4-2'?'sel':''}" data-action="pick_formation" data-form="4-4-2"><b>4-4-2</b></div>
       <div class="opt-btn ${userFormation==='4-3-3'?'sel':''}" data-action="pick_formation" data-form="4-3-3"><b>4-3-3</b></div>
+      <div class="opt-btn ${userFormation==='4-2-3-1'?'sel':''}" data-action="pick_formation" data-form="4-2-3-1"><b>4-2-3-1</b></div>
+      <div class="opt-btn ${userFormation==='3-5-2'?'sel':''}" data-action="pick_formation" data-form="3-5-2"><b>3-5-2</b></div>
     </div>
     <button class="continue-btn" data-action="career_play" style="margin-top:10px;">⚽ 경기 시작</button>
     ${(careerState.continentalEligible && !careerState.continentalDone)? '<button class="continue-btn" data-action="career_continental" style="margin-top:8px;background:linear-gradient(90deg,#7b2ff7,#f107a3);">🌍 대륙컵 참가</button>' : ''}
@@ -1904,11 +1963,51 @@ function renderCareerSeasonEndResult(res){
 function hud(side, name){
   if(side==='r') document.getElementById('hud-r-name').textContent = name;
 }
-function startRealMatch(oppLabel){
-  hud('r', oppLabel||'RED (AI)');
-  hideMeta();
-  fullReset();
+function currentBlueOVR(){
+  if(blueRosterSource==='career' && careerState){
+    const ids=getLineupForFormation(userFormation);
+    const chosen=ids.map(id=>careerState.squad.find(p=>p.id===id)).filter(Boolean);
+    if(chosen.length) return chosen.reduce((a,p)=>a+ovrOf(p),0)/chosen.length;
+  }
+  return 74;
 }
+function renderMatchPlan(oppLabel){
+  pendingMatchOppLabel=oppLabel||'RED (AI)';
+  const lineupHint=blueRosterSource==='career'&&careerState?` · 선발 OVR ${currentBlueOVR().toFixed(1)}`:'';
+  setMetaBody(`
+    <div class="meta-title">🧠 경기 플랜</div>
+    <div class="meta-sub">vs <b style="color:#fff;">${pendingMatchOppLabel}</b>${lineupHint}<br>라인업과 전술을 정한 뒤 직접 플레이하거나 감독 시뮬레이션으로 진행할 수 있어.</div>
+    <div class="meta-sub" style="margin-bottom:5px;color:#fff;font-weight:800;">포메이션</div>
+    <div class="diff-grid" style="grid-template-columns:repeat(4,1fr);">${Object.keys(FORMATIONS).map(f=>`<div class="opt-btn ${userFormation===f?'sel':''}" data-action="match_formation" data-form="${f}"><b>${f}</b></div>`).join('')}</div>
+    <div class="meta-sub" style="margin:9px 0 5px;color:#fff;font-weight:800;">공수 밸런스</div>
+    <div class="diff-grid"><div class="opt-btn ${tactic==='attacking'?'sel':''}" data-action="match_tactic" data-tactic="attacking">⚔️ 공격적</div><div class="opt-btn ${tactic==='balanced'?'sel':''}" data-action="match_tactic" data-tactic="balanced">⚖️ 균형</div><div class="opt-btn ${tactic==='defensive'?'sel':''}" data-action="match_tactic" data-tactic="defensive">🛡️ 수비적</div></div>
+    <div class="meta-sub" style="margin:9px 0 5px;color:#fff;font-weight:800;">공격 전개</div>
+    <div class="diff-grid" style="grid-template-columns:repeat(4,1fr);"><div class="opt-btn ${playStyle==='possession'?'sel':''}" data-action="match_style" data-style="possession">점유</div><div class="opt-btn ${playStyle==='balanced'?'sel':''}" data-action="match_style" data-style="balanced">균형</div><div class="opt-btn ${playStyle==='direct'?'sel':''}" data-action="match_style" data-style="direct">직선</div><div class="opt-btn ${playStyle==='counter'?'sel':''}" data-action="match_style" data-style="counter">역습</div></div>
+    <div class="meta-sub" style="margin:9px 0 5px;color:#fff;font-weight:800;">수비 라인/압박</div>
+    <div class="diff-grid"><div class="opt-btn ${pressStyle==='low'?'sel':''}" data-action="match_press" data-press="low">로우 블록</div><div class="opt-btn ${pressStyle==='mid'?'sel':''}" data-action="match_press" data-press="mid">중간 압박</div><div class="opt-btn ${pressStyle==='high'?'sel':''}" data-action="match_press" data-press="high">하이 프레스</div></div>
+    <button class="continue-btn" data-action="match_manual" style="margin-top:8px;">🎮 직접 플레이</button>
+    <button class="continue-btn" data-action="match_sim" style="margin-top:8px;background:linear-gradient(90deg,#7b2ff7,#2ea8ff);">📋 감독 시뮬레이션</button>
+  `);
+}
+function startRealMatch(oppLabel){ hud('r',oppLabel||'RED (AI)'); renderMatchPlan(oppLabel||'RED (AI)'); }
+function beginManualMatch(){ hideMeta(); fullReset(); }
+function quickSimCurrentMatch(){
+  hideMeta(); fullReset(); gameState='simulating';
+  const our=currentBlueOVR(), opp=opponentOVR||72;
+  let atk=tactic==='attacking'?0.24:(tactic==='defensive'?-0.18:0), def=tactic==='defensive'?0.20:(tactic==='attacking'?-0.12:0);
+  if(playStyle==='direct') atk+=0.10; if(playStyle==='counter') atk+=0.08; if(playStyle==='possession') def+=0.06;
+  if(pressStyle==='high'){atk+=0.06;def-=0.05;} if(pressStyle==='low'){atk-=0.06;def+=0.10;}
+  const ea=clamp(1.35+(our-opp)/17+atk,0.15,4.5), eb=clamp(1.25+(opp-our)/17-def,0.12,4.3), jit=()=> (Math.random()-.5)*1.8;
+  score.B=Math.max(0,Math.round(ea+jit())); score.R=Math.max(0,Math.round(eb+jit()));
+  const poss=clamp(50+(our-opp)*.45+(playStyle==='possession'?8:0)+(playStyle==='direct'?-4:0),30,70); possAcc={b:poss,r:100-poss};
+  stats.shots=Math.max(score.B+3,Math.round(7+ea*3+Math.random()*5)); stats.tackles=Math.round(8+(pressStyle==='high'?5:pressStyle==='low'?2:3)+Math.random()*5);
+  stats.passTry=Math.round(60+(playStyle==='possession'?35:playStyle==='direct'?-10:10)+Math.random()*20); stats.passOk=Math.round(stats.passTry*clamp(.70+(our-65)/180+(playStyle==='possession'?.07:0),.62,.91));
+  const scorers=blue.filter(p=>!p.isGK&&!p.sentOff);
+  for(let i=0;i<score.B;i++){ const weighted=[...scorers,...scorers.filter(p=>p.role==='FW'),...scorers.filter(p=>p.role==='FW'||p.role==='MF')]; const sc=weighted[Math.floor(Math.random()*weighted.length)]; if(sc) sc.matchGoals=(sc.matchGoals||0)+1; }
+  for(const p of blue) p.matchTackles=(p.matchTackles||0)+(Math.random()<.32?Math.floor(Math.random()*3):0);
+  updateScoreHUD(); setTimeout(()=>endMatch(),220);
+}
+
 
 document.getElementById('metaBox').addEventListener('click',(e)=>{
   const el=e.target.closest('[data-action]');
@@ -1921,6 +2020,12 @@ document.getElementById('metaBox').addEventListener('click',(e)=>{
   else if(act==='goto_hub') renderHub();
   else if(act==='friendly_pick') startFriendly(parseFloat(el.dataset.diff));
   else if(act==='pick_formation') pickFormation(el.dataset.form);
+  else if(act==='match_formation'){ userFormation=FORMATIONS[el.dataset.form]?el.dataset.form:userFormation; renderMatchPlan(pendingMatchOppLabel); }
+  else if(act==='match_tactic'){ tactic=el.dataset.tactic; renderMatchPlan(pendingMatchOppLabel); }
+  else if(act==='match_style'){ playStyle=el.dataset.style; renderMatchPlan(pendingMatchOppLabel); }
+  else if(act==='match_press'){ pressStyle=el.dataset.press; renderMatchPlan(pendingMatchOppLabel); }
+  else if(act==='match_manual') beginManualMatch();
+  else if(act==='match_sim') quickSimCurrentMatch();
   else if(act==='wc_pick_country') wcStart(el.dataset.country);
   else if(act==='wc_start_group_match') wcStartNextGroupMatch();
   else if(act==='wc_bracket_overview') renderWcBracketOverview();
@@ -2011,6 +2116,11 @@ window.addEventListener('keydown',(e)=>{
   }
   if(keys.has(code)) return;
   keys.add(code);
+  if(!ball.owner && ball.intended && ball.intended.team==='B' && ['KeyS','KeyW','KeyA','KeyD'].includes(code)){
+    activeBlueIdx=blue.indexOf(ball.intended);
+    pendingOneTouch={type:code==='KeyS'?'pass':code==='KeyW'?'through':code==='KeyA'?'cross':'shot',until:now()+0.9};
+    autoSwitchCooldown=now()+0.25; return;
+  }
   const p=activePlayer();
   const hasBall = ball.owner===p;
   const incoming = !hasBall && ball.intended===p;
@@ -2098,9 +2208,10 @@ function autoSwitch(){
 
 // ── AI ──
 function aiCarrierDecision(p,dt){
+  if(kickoffProtected && p.team===kickoffTeam){ doShortPass(p); return; }
   const diff = p.team==='R'? aiDifficulty : 1;
-  const dir=p.team==='B'?1:-1;
-  const goalX=p.team==='B'?GOAL_R_X:GOAL_L_X;
+  const dir=attackDir(p.team);
+  const goalX=attackGoalX(p.team);
   const distGoal=Math.abs(goalX-p.x);
   const pressure=nearestOpponentDist(p);
 
@@ -2108,14 +2219,15 @@ function aiCarrierDecision(p,dt){
     doShoot(p, 0.5+Math.random()*0.45);
     return;
   }
-  if(pressure<34){
+  const passBias=playStyle==='possession'?.82:(playStyle==='direct'?.42:.60);
+  if(pressure<38 || playStyle==='possession'){
     const t=bestShortPassTarget(p);
-    if(t && Math.random()<0.6){
+    if(t && Math.random()<passBias){
       const pt=applyPassError(p,t.x,t.y);
       kickTo(pt.x,pt.y,300,false); ball.intended=t; ball.lastPasser=p; return;
     }
   }
-  if(Math.random()<0.007*diff){
+  if(Math.random()<(playStyle==='direct'?.016:playStyle==='counter'?.013:.007)*diff){
     const t=bestThroughTarget(p);
     if(t){
       const targetX=t.x+dir*60;
@@ -2181,6 +2293,17 @@ function updateMarkAssignments(){
   markAssignR=computeMarkFor('R');
 }
 
+function attackingSupportTarget(p){
+  if(!ball.owner || ball.owner.team!==p.team || p.isGK) return null;
+  const dir=attackDir(p.team), carrier=ball.owner, goalX=attackGoalX(p.team);
+  const wide=Math.abs(carrier.y-CY)>235, advanced=(carrier.x-CX)*dir>170;
+  if(wide&&advanced&&(p.role==='FW'||p.role==='MF')){
+    const lane=p.baseFy<.42?-1:(p.baseFy>.58?1:0);
+    return {x:goalX-dir*(p.role==='FW'?115:175),y:clamp(CY+lane*95,GY0+18,GY1-18),spd:p.role==='FW'?158:145};
+  }
+  if(playStyle==='counter'&&p.role==='FW') return {x:clamp(p.x+dir*90,H0+20,H1-20),y:p.y,spd:162};
+  return null;
+}
 function aiStep(p,dt){
   const t=now();
   if(p===activePlayer()) return;
@@ -2201,6 +2324,17 @@ function aiStep(p,dt){
     return;
   }
 
+  if(kickoffProtected && p.team!==kickoffTeam){
+    const dir=attackDir(p.team), s=slotPos(p), legalX=dir>0?Math.min(p.x,CX-12):Math.max(p.x,CX+12);
+    steerTo(p,legalX,s.y,92*paceMul(p),dt); clampP(p); return;
+  }
+  const support=attackingSupportTarget(p);
+  if(support){ p.aiState='BOX_RUN'; steerTo(p,support.x,support.y,support.spd*paceMul(p),dt); clampP(p); return; }
+  if(ball.lofted && !ball.owner && ball.lastPasser && ball.lastPasser.team===p.team && (p.role==='FW'||p.role==='MF')){
+    const dir=attackDir(p.team), goalX=attackGoalX(p.team), lane=p.baseFy<.42?-1:(p.baseFy>.58?1:0);
+    p.aiState='ATTACK_CROSS'; steerTo(p,goalX-dir*(p.role==='FW'?105:160),clamp(CY+lane*88,GY0+18,GY1-18),154*paceMul(p),dt); clampP(p); return;
+  }
+
   // 패스 경로 차단(인터셉트) 시도
   if(ball.intended && !ball.owner && ball.intended.team!==p.team && !p.isGK){
     const r=pointSegDist(p.x,p.y, ball.x,ball.y, ball.intended.x,ball.intended.y);
@@ -2215,13 +2349,13 @@ function aiStep(p,dt){
   let tx,ty,spd=108;
   if(p.isGK){
     p.aiState='GK_HOME';
-    tx = p.team==='B'? H0+34 : H1-34;
+    tx = ownGoalX(p.team)===GOAL_L_X?H0+34:H1-34;
     ty = clamp(ball.y, GY0+32, GY1-32);
     spd=94;
     if(inOwnBox(p,p.team) && ball.owner && ball.owner.team!==p.team && dist(p,ball)<130) spd=112;
   } else if(p.runUntil>t){
     p.aiState='MAKE_RUN';
-    const dir=p.team==='B'?1:-1;
+    const dir=attackDir(p.team);
     tx=p.x+dir*36; ty=p.y; spd=156;
   } else if(p.pressUntil>t){
     p.aiState='PRESS';
@@ -2239,7 +2373,7 @@ function aiStep(p,dt){
     const s=slotPos(p);
     const markMap = p.team==='B'? markAssignB : markAssignR;
     const mark = markMap[p.id] || nearestOpponentAttacker(p);
-    const goalX = p.team==='B'? H0 : H1;
+    const goalX=ownGoalX(p.team);
     tx = mark.x*0.6 + s.x*0.2 + goalX*0.2;
     ty = mark.y*0.5 + s.y*0.5;
     spd=112;
@@ -2289,10 +2423,16 @@ function humanStep(dt){
   p.vx=lerpTowards(p.vx,dvx,accelRate*dt);
   p.vy=lerpTowards(p.vy,dvy,accelRate*dt);
   p.x+=p.vx*dt; p.y+=p.vy*dt;
+  if(kickoffProtected && ball.owner===p && p.team===kickoffTeam){
+    p.x=clamp(p.x,CX-10,CX+10); p.y=clamp(p.y,CY-18,CY+18);
+  }
+  if(kickoffProtected && p.team!==kickoffTeam){
+    const dir=attackDir(p.team); p.x=dir>0?Math.min(p.x,CX-12):Math.max(p.x,CX+12);
+  }
 
   if(p.isGK && !p.rushBoost){
-    p.x=clamp(p.x, H0-2, H0+271);
-    if(p.team==='R') p.x=clamp(p.x, H1-271, H1+2);
+    if(ownGoalX(p.team)===GOAL_L_X) p.x=clamp(p.x,H0-2,H0+271);
+    else p.x=clamp(p.x,H1-271,H1+2);
   } else {
     clampP(p);
   }
@@ -2308,11 +2448,37 @@ function humanStep(dt){
 }
 
 // ── ball physics & goal check ──
+function nearestRestartPlayer(team,x,y,preferGK){
+  const arr=(team==='B'?blue:red).filter(p=>!p.sentOff&&(preferGK?p.isGK:!p.isGK));
+  return arr.sort((a,b)=>Math.hypot(a.x-x,a.y-y)-Math.hypot(b.x-x,b.y-y))[0]||null;
+}
+function setRestart(type,team,x,y){
+  const p=nearestRestartPlayer(team,x,y,type==='GOAL KICK')||nearestRestartPlayer(team,x,y,false);
+  ball.x=x; ball.y=y; ball.z=0; ball.vx=0; ball.vy=0; ball.vz=0; ball.intended=null; ball.lofted=0; ball.shotBy=null; ball.owner=p; ball.lastTouchTeam=team;
+  if(p){p.x=clamp(x-attackDir(team)*12,H0+8,H1-8);p.y=clamp(y,V0+12,V1-12);p.facing={x:attackDir(team),y:0};}
+  restartLockUntil=now()+.75; freezeUntil=Math.max(freezeUntil,restartLockUntil);
+  addFloat(x,y-20,type,'#ffd400');
+  commentate(type==='THROW IN'?'↔️ 스로인으로 재개합니다.':type==='CORNER'?'🚩 코너킥!':'🥅 골킥으로 재개합니다.');
+}
+function handleOutOfPlay(){
+  const last=ball.lastTouchTeam||'R';
+  if(ball.y<V0 || ball.y>V1){setRestart('THROW IN',otherTeam(last),clamp(ball.x,H0+12,H1-12),ball.y<V0?V0+10:V1-10);return true;}
+  if(ball.x<H0 || ball.x>H1){
+    const gx=ball.x<H0?GOAL_L_X:GOAL_R_X, inMouth=ball.y>GY0&&ball.y<GY1;
+    if(inMouth&&ball.z<30){scoreGoal(ownGoalX('B')===gx?'R':'B');return true;}
+    const def=defendingTeamAtGoalX(gx), atk=otherTeam(def);
+    if(last===def) setRestart('CORNER',atk,gx===GOAL_L_X?H0+10:H1-10,ball.y<CY?V0+10:V1-10);
+    else setRestart('GOAL KICK',def,gx===GOAL_L_X?H0+82:H1-82,CY);
+    return true;
+  }
+  return false;
+}
 function ballStep(dt){
   ball.trail.push({x:ball.x,y:ball.y});
   if(ball.trail.length>6) ball.trail.shift();
 
   if(ball.owner) return;
+  if(now()<restartLockUntil) return;
   const spd0=Math.hypot(ball.vx,ball.vy);
   ball.spin += spd0*dt*0.05;
 
@@ -2333,33 +2499,19 @@ function ballStep(dt){
     if(ball.z<=0){ ball.z=0; ball.vz = ball.vz<-40? -ball.vz*0.32 : 0; }
   }
 
-  if(ball.y<V0+8){ ball.y=V0+8; ball.vy=Math.abs(ball.vy)*0.55; }
-  if(ball.y>V1-8){ ball.y=V1-8; ball.vy=-Math.abs(ball.vy)*0.55; }
-
-  const inGoalMouthY = ball.y>GY0 && ball.y<GY1;
-  if(ball.x<H0-2){
-    if(inGoalMouthY && ball.z<30){ scoreGoal('R'); return; }
-    ball.x=H0-2; ball.vx=Math.abs(ball.vx)*0.5;
-  }
-  if(ball.x>H1+2){
-    if(inGoalMouthY && ball.z<30){ scoreGoal('B'); return; }
-    ball.x=H1+2; ball.vx=-Math.abs(ball.vx)*0.5;
-  }
+  if(handleOutOfPlay()) return;
 
   if(!ball.dangerChecked){
-    if(ball.x<H0+176 && ball.vx<0){
-      ball.dangerChecked=true;
-      tryGKSave(blue.find(p=>p.isGK), true);
-    } else if(ball.x>H1-176 && ball.vx>0){
-      ball.dangerChecked=true;
-      tryGKSave(red.find(p=>p.isGK), true);
-    }
+    const bg=ownGoalX('B'), rg=ownGoalX('R');
+    if(Math.abs(ball.x-bg)<176 && ball.vx*attackDir('B')<0){ball.dangerChecked=true;tryGKSave(blue.find(p=>p.isGK),true);}
+    else if(Math.abs(ball.x-rg)<176 && ball.vx*attackDir('R')<0){ball.dangerChecked=true;tryGKSave(red.find(p=>p.isGK),true);}
   }
 
   if(ball.z<16){
     let bestP=null,bestD=1e9;
     for(const p of players){
       if(now()<p.stumbleUntil) continue;
+      if(kickoffProtected && p.team!==kickoffTeam) continue;
       const d=dist(p,ball);
       const range = (ball.intended===p)? 30 : 15;
       const spdOk = ball.intended===p ? true : Math.hypot(ball.vx,ball.vy)<300;
@@ -2368,6 +2520,7 @@ function ballStep(dt){
     if(bestP){
       ball.owner=bestP; ball.vx=0; ball.vy=0; ball.vz=0; ball.z=0; ball.intended=null; ball.lofted=0;
       ball.curveStrength=0; ball.curveDir=0;
+      ball.lastTouchTeam=bestP.team;
       touchLog.push({x:bestP.x,y:bestP.y,team:bestP.team});
       if(touchLog.length>500) touchLog.shift();
       if(ball.lastPasser && ball.lastPasser.team!==bestP.team) ball.lastPasser=null;
@@ -2396,7 +2549,7 @@ function attemptHeaderCapture(){
     if(d<22 && d<bestD){ bestD=d; bestP=p; }
   }
   if(!bestP) return;
-  const goalX = bestP.team==='B'? GOAL_R_X : GOAL_L_X;
+  const goalX=attackGoalX(bestP.team);
   const distGoal = Math.abs(goalX-bestP.x);
   const isHumanControlled = bestP===activePlayer();
   const wantsHeaderShot = isHumanControlled? keys.has('KeyD') : (distGoal<230 && Math.random()<0.55);
@@ -2418,7 +2571,7 @@ function attemptHeaderCapture(){
     addFloat(bestP.x,bestP.y-24,'헤더슛!','#ff4757');
     commentate(bestP.team==='B'? '🎯 헤더로 골문을 노립니다!' : '⚠️ 상대의 헤더 슈팅!');
   } else if(bestP.role==='DF' || distGoal>400){
-    const dir = bestP.team==='B'? -1:1;
+    const dir=-attackDir(bestP.team);
     const cx=clamp(bestP.x+dir*220,H0+40,H1-40), cy=CY+(Math.random()*200-100);
     kickTo(cx,cy,380,true);
     ball.lastPasser=null;
@@ -2439,7 +2592,8 @@ function tryGKSave(gk){
   let chance = clamp(1 - d/95, 0, 0.86) * (spd>620?0.7:1);
   if(gk===activePlayer() && keys.has('KeyD')) chance=Math.min(1,chance+0.35);
   if(Math.random()<chance){
-    ball.vx = -ball.vx*0.9 + (gk.team==='B'?1:-1)*180;
+    ball.vx = -ball.vx*0.9 + attackDir(gk.team)*180;
+    ball.lastTouchTeam=gk.team;
     ball.vy = (Math.random()-0.5)*380;
     flashBanner('SAVE!', gk.team==='B'?'BLUE GK':'RED GK', gk.team==='B'?'#2ea8ff':'#ff4757');
     commentate(gk.team==='B'? '🧤 골키퍼의 환상적인 선방!' : '😮 상대 골키퍼도 잘 막아냅니다.');
@@ -2472,12 +2626,12 @@ function scoreGoal(team){
   commentate(team==='B'? '🎉 GOOOOAL! 우리 팀이 득점에 성공합니다!' : '😱 아... 상대에게 실점을 허용합니다.');
   shakeT=now()+0.5;
   flashT=now()+0.35;
-  burst(team==='B'?GOAL_R_X-14:GOAL_L_X+14, (GY0+GY1)/2, team==='B'?'#2ea8ff':'#ff4757', 26, 260);
-  burst(team==='B'?GOAL_R_X-14:GOAL_L_X+14, (GY0+GY1)/2, '#ffd400', 14, 220);
+  const scoredGoalX=attackGoalX(team), burstX=scoredGoalX+(scoredGoalX===GOAL_R_X?-14:14);
+  burst(burstX,(GY0+GY1)/2,team==='B'?'#2ea8ff':'#ff4757',26,260);
+  burst(burstX,(GY0+GY1)/2,'#ffd400',14,220);
   const keepScore={...score};
-  resetKickoff();
-  score=keepScore;
-  freezeUntil=now()+2.6;
+  resetKickoff(); score=keepScore; prepareKickoff(otherTeam(team));
+  freezeUntil=now()+2.0;
 }
 
 function updateScoreHUD(){
@@ -2490,7 +2644,7 @@ const SCALE3D=0.034, HEIGHT3D=0.05;
 const PITCH_W3D=(H1-H0)*SCALE3D, PITCH_D3D=(V1-V0)*SCALE3D;
 const GOAL_H3D=0.9;
 const CAM_HEIGHT=12, CAM_BACK=14.5;
-let blueMeshes=[], redMeshes=[], ballMesh=null, ballSeam=null, refereeMesh=null;
+let blueMeshes=[], redMeshes=[], ballMesh=null, ballSeam=null, refereeMesh=null, assistantRefs=[];
 let refX=CX, refY=CY;
 let camPosX=0, camPosZ=0, camInit3D=false;
 
@@ -2570,6 +2724,13 @@ function addStands(){
   scene.add(s1);
   const s2=s1.clone(); s2.position.z=PITCH_D3D/2+2.2; scene.add(s2);
 
+  const crowdGeo=new THREE.SphereGeometry(0.10,5,4), crowdMat=new THREE.MeshStandardMaterial({color:0x8aa0b8});
+  const crowd=new THREE.InstancedMesh(crowdGeo,crowdMat,240), dummy=new THREE.Object3D(); let ci=0;
+  for(const side of [-1,1]) for(let row=0;row<4;row++) for(let col=0;col<30;col++){
+    dummy.position.set(-PITCH_W3D/2+0.4+col*(PITCH_W3D-0.8)/29,0.55+row*0.34,side*(PITCH_D3D/2+1.55+row*0.22));
+    dummy.scale.setScalar(0.78+((col+row)%4)*0.07); dummy.updateMatrix(); crowd.setMatrixAt(ci++,dummy.matrix);
+  }
+  crowd.instanceMatrix.needsUpdate=true; scene.add(crowd);
   const lightMat=new THREE.MeshBasicMaterial({color:0xfff4d0});
   [[-PITCH_W3D/2-1, -PITCH_D3D/2-1],[PITCH_W3D/2+1, -PITCH_D3D/2-1],
    [-PITCH_W3D/2-1, PITCH_D3D/2+1],[PITCH_W3D/2+1, PITCH_D3D/2+1]].forEach(([lx,lz])=>{
@@ -2684,6 +2845,10 @@ function init3D(){
   refereeMesh.userData.head.material.color.setHex(0xe8b48a);
   refereeMesh.scale.set(0.92,0.92,0.92);
   refereeMesh.userData.ring.material.opacity=0;
+  for(const sideY of [V0-18,V1+18]){
+    const ar=makePlayerMesh(); ar.userData.torso.material.color.setHex(0xe6ff2e); ar.userData.ring.material.opacity=0; ar.scale.set(0.86,0.86,0.86);
+    const flag=new THREE.Mesh(new THREE.BoxGeometry(0.08,0.34,0.28),new THREE.MeshBasicMaterial({color:0xff7a00})); flag.position.set(0.28,0.72,0); ar.add(flag); ar.userData.sideY=sideY; assistantRefs.push(ar);
+  }
 
   ballMesh=new THREE.Mesh(
     new THREE.SphereGeometry(0.24, 14, 12),
@@ -2743,10 +2908,16 @@ function updateReferee(dt){
   if(Math.hypot(dx,dy)>1) refereeMesh.rotation.y = Math.atan2(dx,dy);
 }
 
+function updateAssistantRefs(){
+  const atkTeam=ball.owner?ball.owner.team:(ball.lastTouchTeam||'B'), dir=attackDir(atkTeam);
+  const defenders=(atkTeam==='B'?red:blue).filter(p=>!p.sentOff).map(p=>p.x).sort((a,b)=>dir>0?b-a:a-b);
+  const lineX=defenders.length>1?defenders[1]:ball.x;
+  assistantRefs.forEach((ar,i)=>{const x=clamp(lineX,H0+20,H1-20), y=i===0?V0-18:V1+18; ar.visible=true; ar.position.set((x-CX)*SCALE3D,0,(y-CY)*SCALE3D); ar.rotation.y=i===0?Math.PI:0;});
+}
 function updateScene3D(dt){
   for(let i=0;i<11;i++) updateOnePlayerMesh(blueMeshes[i], blue[i], dt);
   for(let i=0;i<11;i++) updateOnePlayerMesh(redMeshes[i], red[i], dt);
-  updateReferee(dt);
+  updateReferee(dt); updateAssistantRefs();
   ballMesh.position.set((ball.x-CX)*SCALE3D, 0.24+(ball.z||0)*SCALE3D*1.6, (ball.y-CY)*SCALE3D);
   ballMesh.rotation.y += (ball.spin||0)*0.02;
   updateCamera3D(dt);
@@ -3100,11 +3271,10 @@ function renderHalftime(pickOutSlot){
 }
 function resumeSecondHalf(){
   document.getElementById('halftimeOverlay').style.display='none';
-  gameState='playing';
-  placeAtKickoff(blue,'B'); placeAtKickoff(red,'R');
-  freezeUntil=now()+0.8;
-  camInit=false;
-  commentate('🎙️ 후반전 시작!');
+  gameState='playing'; sidesSwapped=true;
+  resetKickoff(); prepareKickoff('R');
+  freezeUntil=now()+0.8; camInit=false; camInit3D=false;
+  commentate('🔄 진영 교대 완료. RED의 후반전 킥오프!');
 }
 
 function endMatch(){
