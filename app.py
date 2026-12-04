@@ -752,6 +752,13 @@ div[data-testid="stCheckbox"] label p { color: var(--text) !important; }
 [data-testid="stTabs"] button[data-baseweb="tab"] span { color: var(--text2) !important; font-weight: 700 !important; }
 [data-testid="stTabs"] button[data-baseweb="tab"][aria-selected="true"] p,
 [data-testid="stTabs"] button[data-baseweb="tab"][aria-selected="true"] span { color: var(--cyan) !important; }
+/* Streamlit 1.3x 이후 탭 구조 (div[role=tab]) */
+[data-testid="stTab"] p, [data-testid="stTab"] span { color: var(--text2) !important; font-weight: 700 !important; }
+[data-testid="stTab"][aria-selected="true"] p,
+[data-testid="stTab"][aria-selected="true"] span { color: var(--cyan) !important; }
+[data-testid="stTab"] { background: transparent !important; }
+[data-testid="stMetricLabel"] p, [data-testid="stMetricLabel"] div { color: var(--text2) !important; }
+[data-testid="stMetricValue"] div { color: var(--cyan) !important; }
 input::placeholder, textarea::placeholder { color: #8899bb !important; }
 .stCaption, [data-testid="stCaptionContainer"] p { color: var(--text2) !important; }
 
