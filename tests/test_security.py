@@ -64,3 +64,17 @@ def test_game_score_param_saves_for_logged_in_user(app_at, fake_client):
     doc = fake_client["hyomin_universe"]["users"].find_one({"_id": "main"})
     rec = doc["tester"]["game_records"]["racing"]
     assert rec["score"] == 1234
+
+
+def test_profile_status_message_cannot_break_out_of_script(app_at, fake_client):
+    """상태 메시지에 </script> 를 넣어도 프로필 카드 스크립트를 빠져나가지 못해야 한다."""
+    users = fake_client["hyomin_universe"]["users"]
+    doc = users.find_one({"_id": "main"})
+    doc["tester"]["status_msg"] = "</script><script>alert(1)</script>"
+    users.replace_one({"_id": "main"}, doc)
+
+    at = app_at(page_view="universe", current_page="👤 내 프로필")
+    at.run()
+    assert not at.exception
+    html = " ".join(str(m.value) for m in at.markdown if "STATUS_MSG" in str(m.value))
+    assert "</script><script>alert(1)" not in html

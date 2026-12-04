@@ -261,7 +261,9 @@ def generate_profile_card_html(uid, avatar, lv, lv_title, nw, custom_title,
         for b in PROFILE_BADGES[:16]
     ])
 
-    status_escaped = (status_msg or '').replace('"', "'").replace('\\', '')
+    # JS 문자열에 그대로 넣으면 </script> 등으로 빠져나갈 수 있어 JSON + <escape 처리
+    import json as _json
+    status_json = _json.dumps(status_msg or '').replace("<", "\\u003c").replace(">", "\\u003e")
 
     rainbow_ring_css  = "animation:rainbowRing 3s linear infinite;" if is_rainbow else f"box-shadow:0 0 24px {frame_border}44;"
     rainbow_nw_css    = "background:linear-gradient(90deg,#ff00ff,#00ffff,#ff00ff);background-size:200%;-webkit-background-clip:text;-webkit-text-fill-color:transparent;animation:rainbowTxt 3s linear infinite;" if is_rainbow else f"color:{p};"
@@ -437,7 +439,7 @@ const P="{p}",S="{s}",BG="{bg}";
 const IS_RAINBOW={is_rainbow_js};
 const NW_RAW={nw_raw};
 const PROGRESS={progress_pct};
-const STATUS_MSG="{status_escaped}";
+const STATUS_MSG={status_json};
 const BADGES_DATA={badges_json};
 const DONUT_SEGS=[
   {{pct:{cash_pct},label:"현금",color:"#FFD600"}},
