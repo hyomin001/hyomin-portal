@@ -131,6 +131,18 @@ def run_market_sync():
     cur_t  = time.time()
     m_up   = False
 
+    # ── 설정에 새로 추가된 종목·코인이 DB에 없으면 자동 생성 ──
+    #    (예전에는 stock_config에 종목을 추가하면 漏洞로 모든 페이지가 KeyError로 죽었다)
+    if 'stock_data' not in market:
+        market['stock_data'] = {}
+    for _s in stock_config:
+        if _s['id'] not in market['stock_data']:
+            _p = _s.get('base_price', 80_000)
+            market['stock_data'][_s['id']] = {
+                "name": _s['name'], "icon": _s['icon'], "price": _p, "history": [_p, _p],
+            }
+            m_up = True
+
     # ── 부동산 강제 리셋 감지 ──
     if 'logged_in_user' in st.session_state:
         if st.session_state.get('last_estate_reset', 0) < market.get('force_estate_reset', 0):
@@ -156,14 +168,15 @@ def run_market_sync():
 
     # ── 코인 시뮬레이션 ──
     if 'crypto_data' not in market:
-        market['crypto_data'] = {
-            c['id']: {
-                "name": c['name'], "icon": c['icon'],
-                "price": float(c['base_price']),
-                "history": [float(c['base_price']), float(c['base_price'])]
-            } for c in CRYPTO_CONFIG
-        }
-        m_up = True
+        market['crypto_data'] = {}
+    for _c in CRYPTO_CONFIG:
+        if _c['id'] not in market['crypto_data']:
+            market['crypto_data'][_c['id']] = {
+                "name": _c['name'], "icon": _c['icon'],
+                "price": float(_c['base_price']),
+                "history": [float(_c['base_price']), float(_c['base_price'])],
+            }
+            m_up = True
 
     if 'crypto_tick' not in market:
         market['crypto_tick'] = cur_t - 6

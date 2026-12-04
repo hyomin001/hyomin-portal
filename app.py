@@ -8,9 +8,9 @@ from datetime import datetime
 # ==============================
 # 1. 코어 모듈 임포트
 # ==============================
-from utils.config import MARKET_FILE, USERS_FILE, KST, MESSAGES_FILE, STATS_FILE, estate_config, FORGE_DATA, SEASON_DURATION_DAYS, NEXT_SEASON_DELAY
+from utils.config import MARKET_FILE, USERS_FILE, KST, MESSAGES_FILE, STATS_FILE, estate_config, FORGE_DATA, SEASON_DURATION_DAYS, NEXT_SEASON_DELAY, PROMO_SEASON
 from utils.database import load_db, save_db, load_stats, save_stats, get_login_lock, set_login_lock, clear_login_lock, check_and_run_season_reset, get_game_meta
-from utils.core import hash_pw, hash_pw_bcrypt, verify_pw, is_legacy_hash, format_korean_money, get_net_worth, sync_user_data, ADMIN_HASH, pull_user_data, get_online_users
+from utils.core import hash_pw, hash_pw_bcrypt, verify_pw, is_legacy_hash, format_korean_money, get_net_worth, sync_user_data, ADMIN_HASH, ADMIN_LOGIN_ENABLED, verify_admin_password, password_problem, pull_user_data, get_online_users
 from utils.market_sync import run_market_sync
 from utils.css import GLOBAL_CSS
 from components.promo_popup import render_promo_popup
@@ -60,23 +60,29 @@ if "page_view" not in st.session_state:
 def _save_game_result():
     """게임 종료 후 URL query_params로 전달된 점수를 MongoDB $set으로 원자적 저장.
     기존 replace_one 방식 대신 $set을 사용해 Race Condition을 완전 차단.
+
+    보안: 점수·기록은 '로그인한 세션 본인'에게만 저장한다.
+    (이전에는 ?_gr_uid=아이디 로 남의 계정에 점수를 넣을 수 있었다)
     """
     qp = st.query_params
     _GAME_PARAMS = ['racing_score','zombie_wave','fighter_score','sniper_score','marble_score','dungeon_score']
     if not any(qp.get(p) for p in _GAME_PARAMS):
         return False
 
+    def _safe_int(key, lo, hi, default=0):
+        """쿼리스트링 점수를 허용 범위로 제한 — 파라미터 조작 방지."""
+        try:
+            v = int(float(qp.get(key, default)))
+        except (TypeError, ValueError):
+            return default
+        return max(lo, min(hi, v))
+
     try:
-        import logging as _logging
-        _logging.warning(f"[DEBUG_SAVE] 진입 params={dict(st.query_params)}")
         from utils.database import (
             get_mongo_client, _get_col, update_leaderboard, load_db
         )
-        import logging
 
-        # uid: session_state 우선, 없으면 URL 파라미터에서 복원
-        uid = st.session_state.get('logged_in_user', '') or qp.get('_gr_uid', '')
-        _logging.warning(f"[DEBUG_SAVE] uid='{uid}' session_uid='{st.session_state.get('logged_in_user','')}' qp_uid='{qp.get('_gr_uid','')}' ")
+        uid = st.session_state.get('logged_in_user', '') or ''
         if not uid:
             st.query_params.clear()
             return False
@@ -94,8 +100,8 @@ def _save_game_result():
 
         # ── 레이싱: 현재 기록보다 높을 때만 $set ──
         if qp.get('racing_score'):
-            r_score = int(qp.get('racing_score', 0))
-            r_dist  = float(qp.get('racing_dist', 0.0))
+            r_score = _safe_int('racing_score', 0, 5_000_000)
+            r_dist  = max(0.0, min(1_000_000.0, float(qp.get('racing_dist', 0.0) or 0)))
             if r_score > 0:
                 cur = udata.get('game_records', {}).get('racing', {}).get('score', 0)
                 if r_score > cur:
@@ -113,9 +119,9 @@ def _save_game_result():
 
         # ── 좀비 ──
         if qp.get('zombie_wave'):
-            z_wave  = int(qp.get('zombie_wave', 0))
-            z_score = int(qp.get('zombie_score', 0))
-            z_kills = int(qp.get('zombie_kills', 0))
+            z_wave  = _safe_int('zombie_wave', 0, 10_000)
+            z_score = _safe_int('zombie_score', 0, 50_000_000)
+            z_kills = _safe_int('zombie_kills', 0, 1_000_000)
             if z_wave > 0:
                 cur = udata.get('game_records', {}).get('zombie', {}).get('wave', 0)
                 if z_wave > cur:
@@ -134,8 +140,8 @@ def _save_game_result():
 
         # ── 격투 ──
         if qp.get('fighter_score'):
-            f_score    = int(qp.get('fighter_score', 0))
-            f_perfects = int(qp.get('fighter_perfects', 0))
+            f_score    = _safe_int('fighter_score', 0, 5_000_000)
+            f_perfects = _safe_int('fighter_perfects', 0, 100_000)
             if f_score > 0:
                 cur = udata.get('game_records', {}).get('fighter', {}).get('score', 0)
                 if f_score > cur:
@@ -153,9 +159,9 @@ def _save_game_result():
 
         # ── 저격전 ──
         if qp.get('sniper_score'):
-            s_score = int(qp.get('sniper_score', 0))
-            s_kills = int(qp.get('sniper_kills', 0))
-            s_wave  = int(qp.get('sniper_wave', 1))
+            s_score = _safe_int('sniper_score', 0, 5_000_000)
+            s_kills = _safe_int('sniper_kills', 0, 1_000_000)
+            s_wave  = _safe_int('sniper_wave', 1, 10_000, 1)
             if s_score > 0:
                 cur = udata.get('game_records', {}).get('sniper', {}).get('score', 0)
                 if s_score > cur:
@@ -174,8 +180,8 @@ def _save_game_result():
 
         # ── 인베스트 마블 ──
         if qp.get('marble_score'):
-            m_score = int(qp.get('marble_score', 0))
-            m_wins  = int(qp.get('marble_wins', 0))
+            m_score = _safe_int('marble_score', 0, 10**16)
+            m_wins  = _safe_int('marble_wins', 0, 10_000)
             ms = udata.get('marble_stats', {'wins': 0, 'losses': 0, 'games_played': 0, 'best_net_worth': 0})
             new_played = ms.get('games_played', 0) + 1
             new_wins   = ms.get('wins', 0) + m_wins
@@ -196,8 +202,8 @@ def _save_game_result():
             from utils.database import atomic_add_cash, log_tx
             from utils.config import KST
             from datetime import datetime, timedelta
-            d_score = int(qp.get('dungeon_score', 0))
-            d_kills = int(qp.get('dungeon_kills', 0))
+            d_score = _safe_int('dungeon_score', 0, 5_000_000)
+            d_kills = _safe_int('dungeon_kills', 0, 1_000_000)
             d_win   = qp.get('dungeon_win', 'false') == 'true'
             ds = udata.get('dungeon_stats', {'best_score': 0, 'best_kills': 0, 'clears': 0, 'games_played': 0})
             new_ds = {
@@ -234,8 +240,7 @@ def _save_game_result():
 
     except Exception as _ge:
         import logging
-        logging.error(f"[_save_game_result] {_ge}")
-        logging.warning(f"[DEBUG_SAVE] 예외발생: {type(_ge).__name__}: {_ge}")
+        logging.error(f"[_save_game_result] {type(_ge).__name__}: {_ge}")
 
     st.query_params.clear()
     return True
@@ -732,6 +737,55 @@ input[type="text"]::placeholder, input[type="password"]::placeholder {
 div[data-testid="stAlert"] p, div[data-testid="stAlert"] span {
   color: #ffffff !important;
 }
+
+/* =======================================================
+   📱 모바일 (768px 이하) — 포털 전용 보정
+======================================================== */
+@media (max-width: 768px) {
+  .top-hud {
+    flex-wrap: wrap; gap: 6px 10px;
+    padding: 8px 12px; font-size: 0.7rem;
+  }
+  .hud-brand { font-size: 0.78rem; letter-spacing: 2px; }
+  .hud-season { font-size: 0.72rem; }
+
+  .hero { padding: 34px 12px 24px; }
+  .hero-title { letter-spacing: 1px; }
+  .hero-sub { font-size: 0.9rem; }
+  .hero-badge { font-size: 0.68rem; padding: 5px 12px; line-height: 1.5; }
+
+  .stat-grid { gap: 8px; }
+  .stat-card { min-width: calc(50% - 6px); padding: 12px 8px; }
+  .stat-value { font-size: 1.15rem; }
+  .stat-label { font-size: 0.62rem; }
+
+  .game-card {
+    min-height: 132px; padding: 18px 14px;
+    border-radius: 16px; margin-bottom: 10px;
+  }
+  .card-icon { font-size: 2.1rem; margin-bottom: 6px; }
+  .card-title { font-size: 1rem; }
+  .card-desc { font-size: 0.74rem; }
+  .card-badge { font-size: 0.58rem; padding: 2px 7px; top: 8px; right: 8px; }
+  .card-rank-badge { font-size: 0.58rem; max-width: 96px; padding: 2px 6px; }
+
+  .preview-card { flex: 0 0 168px; padding: 16px 12px 12px; }
+  .preview-card-icon { font-size: 1.9rem; }
+  .preview-card-title { font-size: 0.8rem; }
+  .preview-card-desc { font-size: 0.7rem; }
+  .preview-tag { font-size: 0.6rem; }
+
+  .game-section-title, .feedback-section-title { font-size: 1.05rem; margin: 22px 0 12px; }
+  .scroll-tag { padding: 6px 14px; font-size: 0.72rem; }
+  .notice-card, .arch-card, .feedback-form-wrap { padding: 14px 16px; }
+}
+
+/* 터치 기기: 호버 전용 효과로 인한 어긋남 방지 */
+@media (hover: none) {
+  .game-card:hover { transform: none; box-shadow: none; }
+  .stat-card:hover { transform: none; }
+  .preview-card:hover { transform: none; }
+}
 </style>
 """
 
@@ -741,8 +795,13 @@ div[data-testid="stAlert"] p, div[data-testid="stAlert"] span {
 # ==============================
 if st.session_state.page_view == "portal":
     st.markdown(PORTAL_CSS, unsafe_allow_html=True)
-    render_promo_popup()  # 🎉 시즌 3 홍보 팝업 (닫기 / 일주일간 보지 않기)
     market = load_db(MARKET_FILE, {})
+
+    # 🎉 시즌 홍보 팝업 — 해당 시즌일 때만, 세션에서 한 번 닫으면 다시 안 뜸
+    render_promo_popup(
+        current_season=market.get("season_num", 1),
+        promo_season=PROMO_SEASON,
+    )
 
     # ── 시즌 자동 전환 체크 (market DB 기반, 중복 실행 방지 내장) ──
     try:
@@ -1249,7 +1308,7 @@ if st.session_state.page_view == "portal":
           <div class='card-badge badge-live'>🔴 LIVE</div>
           <div class='card-icon'>🌌</div>
           <div class='card-title'>HYOMIN UNIVERSE</div>
-          <div class='card-desc'>자본주의 생존 시뮬레이션 · 시즌 2 예고<br>주식·코인·부동산·게임 통합 경제</div>
+          <div class='card-desc'>자본주의 생존 시뮬레이션 · 시즌 {market.get('season_num', 1)} 진행 중<br>주식·코인·부동산·게임 통합 경제</div>
         </div>
         """, unsafe_allow_html=True)
         if st.button("유니버스 입장 🚀", use_container_width=True, key="btn_uni"):
@@ -2486,13 +2545,17 @@ detectDevice();
                     st.error(f"🔒 로그인 시도 초과. {_remain}초 후 다시 시도하세요.")
                     st.stop()
 
-                # ── 관리자 로그인 (SHA-256 유지) ─────────────────────────
-                if l_id == "admin" and hash_pw(l_pw) == ADMIN_HASH:
-                    if "admin" not in users:
-                        users["admin"] = {"pw": ADMIN_HASH, "cash": 999_999_999_999,
-                                          "inventory": [], "equipped_title": "👑 절대신 창조주"}
-                        save_db(USERS_FILE, users)
-                    _do_login("admin", users, device_mode)
+                # ── 관리자 로그인 (ADMIN_HASH: Secrets/환경변수) ────────────
+                if l_id == "admin":
+                    if verify_admin_password(l_pw):
+                        if "admin" not in users:
+                            users["admin"] = {"pw": ADMIN_HASH, "cash": 999_999_999_999,
+                                              "inventory": [], "equipped_title": "👑 절대신 창조주"}
+                            save_db(USERS_FILE, users)
+                        _do_login("admin", users, device_mode)
+                    elif not ADMIN_LOGIN_ENABLED:
+                        st.error("⚠️ 관리자 로그인이 설정되지 않았습니다. (ADMIN_HASH 미설정)")
+                        st.stop()
 
                 # ── 일반 유저 로그인 (bcrypt + 레거시 SHA-256 자동 마이그레이션) ──
                 elif l_id != "admin" and l_id in users and verify_pw(l_pw, users[l_id]['pw']):
@@ -2526,12 +2589,13 @@ detectDevice();
             if st.button("✨ 계정 생성하기", use_container_width=True):
                 users    = load_db(USERS_FILE, {})
                 clean_id = n_id.strip()
+                _pw_problem = password_problem(n_pw)
                 if not re.match(r'^[a-zA-Z0-9가-힣_]{2,20}$', clean_id):
                     st.error("⚠️ 아이디는 한글/영문/숫자/언더바(_)만 사용 가능하며 2~20자여야 합니다.")
                 elif clean_id in users or clean_id == "admin":
                     st.error("⚠️ 이미 존재하는 아이디입니다.")
-                elif len(n_pw) < 1:
-                    st.error("⚠️ 비밀번호를 입력해주세요.")
+                elif _pw_problem:
+                    st.error(f"⚠️ {_pw_problem}")
                 else:
                     users[clean_id] = {
                         "pw": hash_pw_bcrypt(n_pw), "cash": 500_000_000, "inventory": [],

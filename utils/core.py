@@ -1,21 +1,50 @@
 # utils/core.py
 import hashlib
+import hmac
 import time
 import random
 import streamlit as st
 import os
-import bcrypt
+
+try:
+    import bcrypt
+except ImportError:  # bcrypt 미설치 환경에서도 앱이 죽지 않게
+    bcrypt = None
+
 from utils.config import (
     KST, USERS_FILE, MARKET_FILE, estate_config,
-    stock_config, FORGE_DATA, MINE_ITEMS, CRYPTO_CONFIG, DAILY_QUESTS_CONFIG
+    stock_config, FORGE_DATA, MINE_ITEMS, CRYPTO_CONFIG, DAILY_QUESTS_CONFIG,
+    get_secret,
 )
 from utils.database import load_db, save_db, load_clan_db
 
 # 🛡️ [보안 설정] 하드코딩된 해시값 제거 및 환경변수(Secrets) 강제
-ADMIN_HASH = os.environ.get("ADMIN_HASH", "")
+#   · 값이 없으면 앱을 중단시키지 않고 '관리자 로그인만' 비활성화한다.
+#   · (이전 동작: 미설정 시 사이트 전체가 ValueError로 다운)
+ADMIN_HASH = get_secret("ADMIN_HASH", "")
+ADMIN_LOGIN_ENABLED = bool(ADMIN_HASH)
 
-if not ADMIN_HASH:
-    raise ValueError("환경변수 ADMIN_HASH가 설정되지 않았습니다. 배포 전 반드시 Streamlit Secrets에 설정하세요.")
+PASSWORD_MIN_LEN = 4
+PASSWORD_MAX_BYTES = 72  # bcrypt 입력 제한
+
+
+def password_problem(pw: str) -> str:
+    """가입/변경 시 쓸 비밀번호 검증. 문제가 있으면 안내 문구, 없으면 ''."""
+    pw = pw or ""
+    if len(pw) < PASSWORD_MIN_LEN:
+        return f"비밀번호는 최소 {PASSWORD_MIN_LEN}자 이상이어야 합니다."
+    if len(pw.encode("utf-8")) > PASSWORD_MAX_BYTES:
+        return f"비밀번호가 너무 깁니다 (최대 {PASSWORD_MAX_BYTES}바이트)."
+    if pw.strip() == "":
+        return "공백만으로는 비밀번호를 만들 수 없습니다."
+    return ""
+
+
+def verify_admin_password(pw: str) -> bool:
+    """관리자 비밀번호 검증 (타이밍 공격 방어). ADMIN_HASH 미설정 시 항상 False."""
+    if not ADMIN_LOGIN_ENABLED:
+        return False
+    return hmac.compare_digest(hash_pw(pw or ""), ADMIN_HASH)
 
 
 # ── 비밀번호 해싱 (bcrypt + 레거시 SHA-256 호환) ────────────────────────────
@@ -26,6 +55,9 @@ def hash_pw(pw: str) -> str:
 
 def hash_pw_bcrypt(pw: str) -> str:
     """신규 bcrypt 해시 생성 (회원가입·비밀번호 변경 시 사용)."""
+    if bcrypt is None:
+        # bcrypt 미설치 환경 폴백 — 배포 환경에는 requirements로 항상 설치된다.
+        return "sha256:" + hash_pw(pw)
     return bcrypt.hashpw(pw.encode('utf-8'), bcrypt.gensalt(rounds=12)).decode('utf-8')
 
 def is_legacy_hash(h: str) -> bool:
@@ -37,8 +69,13 @@ def verify_pw(pw: str, stored_hash: str) -> bool:
     if not stored_hash or not isinstance(stored_hash, str):
         return False
     try:
+        if stored_hash.startswith("sha256:"):
+            return hmac.compare_digest(hash_pw(pw), stored_hash.split(":", 1)[1])
         if is_legacy_hash(stored_hash):
-            return hashlib.compare_digest(hash_pw(pw), stored_hash)
+            # ⚠️ [BUG FIX] hashlib.compare_digest 는 존재하지 않는다 → 항상 예외 → 레거시 계정 로그인 불가
+            return hmac.compare_digest(hash_pw(pw), stored_hash)
+        if bcrypt is None:
+            return False
         return bcrypt.checkpw(pw.encode('utf-8'), stored_hash.encode('utf-8'))
     except Exception:
         return False

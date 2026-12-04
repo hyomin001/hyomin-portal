@@ -456,7 +456,7 @@ def render(market, nw):
                 legend=dict(orientation="h", y=-0.3, font=dict(size=10)),
                 xaxis=dict(showgrid=False, showticklabels=False, zeroline=False),
                 yaxis=dict(showgrid=True, gridcolor='rgba(255,255,255,0.04)',
-                           title='(시작=100)', titlefont=dict(size=9), tickfont=dict(size=9)),
+                           title=dict(text='(시작=100)', font=dict(size=9)), tickfont=dict(size=9)),
             )
             st.plotly_chart(fig, use_container_width=True)
 

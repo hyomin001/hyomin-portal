@@ -11,7 +11,9 @@ def render(market, nw):
     st.title("🗡️ 전설의 명검 강화소")
     st.markdown("<div style='color:#B0BAC8;margin-bottom:16px;'>당신의 운과 욕망을 시험하세요. <b>+5~+9강은 실패 시 50% 확률로 파괴, +10강부터는 확정 파괴</b>됩니다.</div>", unsafe_allow_html=True)
     u_lv = st.session_state.get('weapon_level', 0)
-    w_info = FORGE_DATA[u_lv]
+    # ⚠️ [BUG FIX] 무기 미보유(0강)일 때 FORGE_DATA[0] KeyError로 페이지가 죽었음
+    _EMPTY_WEAPON = {"name": "아직 무기가 없습니다", "sell": 0, "color": "#64748B"}
+    w_info = FORGE_DATA.get(u_lv, _EMPTY_WEAPON)
     
     st.markdown(f"""
     <div style='text-align:center; padding:30px; background:linear-gradient(180deg, rgba(0,0,0,0.8), rgba(20,20,40,0.9)); border:2px solid {w_info['color']}; border-radius:15px; box-shadow:0 0 20px {w_info['color']}44;'>
@@ -28,7 +30,8 @@ def render(market, nw):
     else:
         next_info = FORGE_DATA[u_lv + 1]
         cost = next_info['cost']
-        rate = next_info['rate'] * 100
+        # ⚠️ [BUG FIX] 설정 키는 'success'(%)인데 'rate'를 읽어 KeyError → 강화 페이지 전체 오류
+        rate = next_info['success']
         ticket_count = st.session_state.inventory.count("파괴방지권")
         
         c1, c2 = st.columns(2)
@@ -108,7 +111,7 @@ def render(market, nw):
                             st.session_state.inventory.remove("파괴방지권")
                         
                         is_cursed = us.get(uid, {}).get('cursed_forge', False)
-                        success = random.random() < next_info['rate'] 
+                        success = random.random() < (next_info['success'] / 100.0)
                         
                         if is_cursed:
                             success = False

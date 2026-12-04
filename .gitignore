@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Streamlit — 비밀값은 절대 커밋하지 않는다 (MongoDB URI, ADMIN_HASH, API 키)
+.streamlit/secrets.toml
+.streamlit/secrets.*.toml
+
+# 로컬 산출물
+*.log
+.DS_Store

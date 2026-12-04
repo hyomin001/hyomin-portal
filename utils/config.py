@@ -6,6 +6,23 @@ from datetime import timedelta, timezone, datetime
 os.environ['TZ'] = 'Asia/Seoul'
 KST = timezone(timedelta(hours=9))
 
+
+def get_secret(name: str, default: str = "") -> str:
+    """비밀값을 환경변수 → Streamlit Secrets 순으로 안전하게 읽는다.
+
+    - secrets 파일이 없거나(로컬 실행) 항목이 없어도 예외를 던지지 않는다.
+    - 앱 전체가 죽지 않도록 항상 문자열을 돌려준다.
+    """
+    val = os.environ.get(name)
+    if val:
+        return str(val).strip()
+    try:
+        import streamlit as st
+        sec = st.secrets.get(name, "")
+        return str(sec).strip() if sec else default
+    except Exception:
+        return default
+
 # ══════════════════════════════════════════════════════════════
 # 🏆 시즌 설정 — 시즌 번호·종료일은 market DB에서 읽어옴
 #   config에는 "신규 시즌 기본 기간"만 보관
@@ -16,6 +33,10 @@ KST = timezone(timedelta(hours=9))
 SEASON_DURATION_DAYS = 30        # 시즌 기본 기간 (관리자가 패널에서 바꿀 수 있음)
 NEXT_SEASON_DELAY    = 3600      # 시즌 종료 후 새 시즌 자동 시작까지 대기 (초, 1시간)
 SEASON_RESET_GRACE   = 60        # 종료 판정 유예 (초) — 정확히 종료 시각에 동시 요청 충돌 방지
+
+# 🎉 시즌 홍보 팝업이 노출될 시즌 번호 (해당 시즌에만 표시)
+#    새 시즌 홍보물을 올릴 때: assets 이미지 교체 + PROMO_SEASON(secrets/env) 값을 바꾸면 된다.
+PROMO_SEASON = int(get_secret("PROMO_SEASON", "3") or 3)
 
 # ══════════════════════════════════════════════════════════════
 # 🌌 데이터베이스 파일명
@@ -65,21 +86,21 @@ estate_config = {
 
 # ⚔️ 강화 설정
 FORGE_DATA = {
-    1:  {"cost": 50_000_000,        "success": 90, "destroy": 0,  "sell": 100_000_000,       "name": "+1 수련생의 단검"},
-    2:  {"cost": 150_000_000,       "success": 80, "destroy": 0,  "sell": 350_000_000,       "name": "+2 견습 기사의 검"},
-    3:  {"cost": 400_000_000,       "success": 70, "destroy": 0,  "sell": 900_000_000,       "name": "+3 정예 기사의 장검"},
-    4:  {"cost": 1_000_000_000,     "success": 60, "destroy": 5,  "sell": 2_500_000_000,     "name": "+4 엘리트 기사단장의 검"},
-    5:  {"cost": 2_500_000_000,     "success": 50, "destroy": 8,  "sell": 7_000_000_000,     "name": "+5 왕국 근위대의 성검"},
-    6:  {"cost": 6_000_000_000,     "success": 40, "destroy": 12, "sell": 18_000_000_000,    "name": "+6 드래곤슬레이어"},
-    7:  {"cost": 15_000_000_000,    "success": 30, "destroy": 15, "sell": 45_000_000_000,    "name": "+7 고대 룬 마검"},
-    8:  {"cost": 40_000_000_000,    "success": 22, "destroy": 18, "sell": 120_000_000_000,   "name": "+8 신화급 세계수 대검"},
-    9:  {"cost": 100_000_000_000,   "success": 15, "destroy": 20, "sell": 300_000_000_000,   "name": "+9 천계의 심판자"},
-    10: {"cost": 250_000_000_000,   "success": 10, "destroy": 25, "sell": 800_000_000_000,   "name": "+10 천공의 패왕검"},
-    11: {"cost": 600_000_000_000,   "success": 7,  "destroy": 30, "sell": 2_000_000_000_000, "name": "+11 차원을 가르는 검"},
-    12: {"cost": 1_500_000_000_000, "success": 5,  "destroy": 35, "sell": 5_000_000_000_000, "name": "+12 시공간 붕괴의 마검"},
-    13: {"cost": 4_000_000_000_000, "success": 3,  "destroy": 40, "sell": 15_000_000_000_000,"name": "+13 우주를 삼킨 검"},
-    14: {"cost": 10_000_000_000_000,"success": 2,  "destroy": 45, "sell": 40_000_000_000_000,"name": "+14 신도 두려워하는 검"},
-    15: {"cost": 30_000_000_000_000,"success": 1,  "destroy": 50, "sell": 100_000_000_000_000,"name": "+15 엑스칼리버 진"},
+    1:  {"cost": 50_000_000,        "success": 90, "destroy": 0,  "sell": 100_000_000,       "name": "+1 수련생의 단검", "color": "#CBD5E1"},
+    2:  {"cost": 150_000_000,       "success": 80, "destroy": 0,  "sell": 350_000_000,       "name": "+2 견습 기사의 검", "color": "#93C5FD"},
+    3:  {"cost": 400_000_000,       "success": 70, "destroy": 0,  "sell": 900_000_000,       "name": "+3 정예 기사의 장검", "color": "#60A5FA"},
+    4:  {"cost": 1_000_000_000,     "success": 60, "destroy": 5,  "sell": 2_500_000_000,     "name": "+4 엘리트 기사단장의 검", "color": "#34D399"},
+    5:  {"cost": 2_500_000_000,     "success": 50, "destroy": 8,  "sell": 7_000_000_000,     "name": "+5 왕국 근위대의 성검", "color": "#FBBF24"},
+    6:  {"cost": 6_000_000_000,     "success": 40, "destroy": 12, "sell": 18_000_000_000,    "name": "+6 드래곤슬레이어", "color": "#FB923C"},
+    7:  {"cost": 15_000_000_000,    "success": 30, "destroy": 15, "sell": 45_000_000_000,    "name": "+7 고대 룬 마검", "color": "#F472B6"},
+    8:  {"cost": 40_000_000_000,    "success": 22, "destroy": 18, "sell": 120_000_000_000,   "name": "+8 신화급 세계수 대검", "color": "#C084FC"},
+    9:  {"cost": 100_000_000_000,   "success": 15, "destroy": 20, "sell": 300_000_000_000,   "name": "+9 천계의 심판자", "color": "#22D3EE"},
+    10: {"cost": 250_000_000_000,   "success": 10, "destroy": 25, "sell": 800_000_000_000,   "name": "+10 천공의 패왕검", "color": "#FDE047"},
+    11: {"cost": 600_000_000_000,   "success": 7,  "destroy": 30, "sell": 2_000_000_000_000, "name": "+11 차원을 가르는 검", "color": "#F87171"},
+    12: {"cost": 1_500_000_000_000, "success": 5,  "destroy": 35, "sell": 5_000_000_000_000, "name": "+12 시공간 붕괴의 마검", "color": "#A78BFA"},
+    13: {"cost": 4_000_000_000_000, "success": 3,  "destroy": 40, "sell": 15_000_000_000_000,"name": "+13 우주를 삼킨 검", "color": "#38BDF8"},
+    14: {"cost": 10_000_000_000_000,"success": 2,  "destroy": 45, "sell": 40_000_000_000_000,"name": "+14 신도 두려워하는 검", "color": "#FB7185"},
+    15: {"cost": 30_000_000_000_000,"success": 1,  "destroy": 50, "sell": 100_000_000_000_000,"name": "+15 엑스칼리버 진", "color": "#FFD700"},
 }
 
 # ⛏️ 광산 아이템 설정

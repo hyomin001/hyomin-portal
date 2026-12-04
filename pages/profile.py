@@ -967,11 +967,11 @@ def render(market, nw):
             new_pw1 = st.text_input("새 비밀번호",   type="password", key="chpw_new1")
             new_pw2 = st.text_input("새 비밀번호 확인", type="password", key="chpw_new2")
             if st.button("✅ 비밀번호 변경", use_container_width=True, key="chpw_btn"):
-                from utils.core import verify_pw, hash_pw_bcrypt
+                from utils.core import verify_pw, hash_pw_bcrypt, password_problem
                 if not verify_pw(cur_pw, users[uid].get('pw','')):
                     st.error("❌ 현재 비밀번호가 틀렸습니다.")
-                elif len(new_pw1) < 1:
-                    st.error("❌ 새 비밀번호를 입력해주세요.")
+                elif password_problem(new_pw1):
+                    st.error(f"❌ {password_problem(new_pw1)}")
                 elif new_pw1 != new_pw2:
                     st.error("❌ 새 비밀번호가 일치하지 않습니다.")
                 else:

@@ -921,7 +921,8 @@ def render():
             st.markdown("**Gemini AI가 트렌디한 배틀 주제를 추천해드립니다!**")
             ai_category = st.selectbox("카테고리", ["일상/취향", "사회/시사", "음식", "게임/엔터", "직장/학교"], key="ai_cat")
             if st.button("🤖 AI 주제 5개 추천받기", key="ai_recommend"):
-                gkey = st.secrets.get("GOOGLE_API_KEY","").strip()
+                from utils.config import get_secret as _get_secret
+                gkey = _get_secret("GOOGLE_API_KEY", "")
                 if gkey:
                     try:
                         prompt = f"한국 10~30대가 열띠게 토론할 만한 '{ai_category}' 관련 A vs B 배틀 주제 5개를 JSON 배열로만 출력하세요. 예시: [{{\"topic\":\"치킨 vs 피자\",\"side_a\":\"치킨\",\"side_b\":\"피자\"}}]"

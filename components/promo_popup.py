@@ -38,12 +38,20 @@ def render_promo_popup(
     image_path: str = "assets/season3_promo.jpg",
     storage_key: str = "hyomin_promo_season3_hide_until",
     hide_days: int = 7,
+    current_season=None,
+    promo_season=None,
 ):
     """
     메인 포털 화면 최상단에서 호출하면 풀스크린 홍보 팝업을 띄운다.
-    app.py 의 `if st.session_state.page_view == "portal":` 블록 맨 위,
-    PORTAL_CSS 마크다운 호출 직후에 넣는 것을 권장.
+
+    current_season / promo_season 이 주어지면 두 값이 같을 때만 노출한다.
+    (예전에는 시즌3 이미지를 시즌7에서도 그대로 띄워, 내용이 맞지 않는 배너가
+     화면 전체를 가리고 있었다. 시즌을 바꿀 때 이미지 + PROMO_SEASON만 고치면 된다.)
     """
+
+    if current_season is not None and promo_season is not None:
+        if int(current_season) != int(promo_season):
+            return  # 지난 시즌 홍보물 → 노출 안 함
 
     if not os.path.exists(image_path):
         return  # 이미지가 없으면 조용히 스킵 (배포 환경 안전장치)
@@ -59,6 +67,12 @@ def render_promo_popup(
 
     // 같은 rerun 사이클에서 중복 주입 방지
     if (doc.getElementById('hyomin-promo-overlay')) return;
+
+    // ── 이번 세션에서 이미 닫았으면 다시 띄우지 않음 ──
+    //    (닫은 뒤 버튼 한 번 누를 때마다 전체 화면 팝업이 재등장하던 문제 수정)
+    try {{
+        if (doc.defaultView.sessionStorage.getItem(STORAGE_KEY + '_session') === '1') return;
+    }} catch (e) {{}}
 
     // ── 일주일 차단 체크 ──
     var until = 0;
@@ -195,6 +209,7 @@ def render_promo_popup(
     function removeOverlay() {{
         overlay.style.transition = 'opacity 0.2s ease';
         overlay.style.opacity = '0';
+        try {{ doc.defaultView.sessionStorage.setItem(STORAGE_KEY + '_session', '1'); }} catch (e) {{}}
         setTimeout(function() {{
             if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
         }}, 200);

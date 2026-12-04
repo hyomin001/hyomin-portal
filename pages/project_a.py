@@ -6,13 +6,15 @@ import time
 import random
 from datetime import datetime
 
+from utils.config import get_secret
+
 # ==========================================
-# 🔐 API KEY
+# 🔐 API KEY (환경변수 → Secrets 순으로 안전하게 읽기)
 # ==========================================
-GOOGLE_API_KEY = st.secrets.get("GOOGLE_API_KEY", "").strip()
+GOOGLE_API_KEY = get_secret("GOOGLE_API_KEY", "")
 
 if not GOOGLE_API_KEY:
-    st.error("❌ GOOGLE_API_KEY 없음")
+    st.error("❌ GOOGLE_API_KEY가 설정되지 않았습니다. (Streamlit Secrets → GOOGLE_API_KEY)")
     st.stop()
 
 # ==========================================

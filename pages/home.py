@@ -27,6 +27,14 @@ def render(market, nw):
     """, unsafe_allow_html=True)
 
     # 2. 🗺️ 성장 단계별 맞춤형 퀘스트 보드
+    st.markdown("### 📊 내 자산 대시보드")
+    try:
+        from components.dashboard import render_asset_dashboard
+        render_asset_dashboard(market, nw)
+    except Exception as _dash_e:
+        st.warning(f"자산 대시보드를 불러오지 못했습니다 ({type(_dash_e).__name__})")
+    st.write("---")
+
     st.markdown("### 🗺️ 현재 성장 목표")
     
     if nw < 500_000_000:
@@ -121,15 +129,15 @@ def render(market, nw):
         new_pw1 = st.text_input("새 비밀번호",   type="password", key="chpw_new1")
         new_pw2 = st.text_input("새 비밀번호 확인", type="password", key="chpw_new2")
         if st.button("✅ 변경하기", key="chpw_btn"):
-            from utils.core import verify_pw, hash_pw_bcrypt
+            from utils.core import verify_pw, hash_pw_bcrypt, password_problem
             from utils.database import load_db, save_db
             from utils.config import USERS_FILE
             uid   = st.session_state.logged_in_user
             users = load_db(USERS_FILE, {})
             if not verify_pw(cur_pw, users[uid]['pw']):
                 st.error("❌ 현재 비밀번호가 틀렸습니다.")
-            elif len(new_pw1) < 1:
-                st.error("❌ 새 비밀번호를 입력해주세요.")
+            elif password_problem(new_pw1):
+                st.error(f"❌ {password_problem(new_pw1)}")
             elif new_pw1 != new_pw2:
                 st.error("❌ 새 비밀번호가 일치하지 않습니다.")
             else:

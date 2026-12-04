@@ -3893,7 +3893,8 @@ HP: {hp}/100, 허기: {pet.get('hunger',100)}/100, 행복: {happy}/100.
         if sent and user_msg.strip():
             # ── Gemini API 호출 (project_a.py와 동일 방식)
             import requests as _req
-            GOOGLE_API_KEY = st.secrets.get("GOOGLE_API_KEY", "").strip()
+            from utils.config import get_secret as _get_secret
+            GOOGLE_API_KEY = _get_secret("GOOGLE_API_KEY", "")
             st.session_state.pet_chat_history.append({"role":"user","content":user_msg.strip()})
 
             pet_reply = None
