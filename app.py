@@ -738,6 +738,23 @@ div[data-testid="stAlert"] p, div[data-testid="stAlert"] span {
   color: #ffffff !important;
 }
 
+/* ── 입력 위젯 라벨·탭 가독성 ──
+   (다크 배경에서 라벨/탭 글자가 기본 검정으로 나와 거의 안 보이던 문제) */
+[data-testid="stMain"] label p,
+[data-testid="stMain"] label span,
+[data-testid="stWidgetLabel"] p,
+[data-testid="stWidgetLabel"] div,
+[data-testid="stWidgetLabel"] span { color: var(--text) !important; }
+div[data-testid="stRadio"] label p,
+div[data-testid="stRadio"] label span,
+div[data-testid="stCheckbox"] label p { color: var(--text) !important; }
+[data-testid="stTabs"] button[data-baseweb="tab"] p,
+[data-testid="stTabs"] button[data-baseweb="tab"] span { color: var(--text2) !important; font-weight: 700 !important; }
+[data-testid="stTabs"] button[data-baseweb="tab"][aria-selected="true"] p,
+[data-testid="stTabs"] button[data-baseweb="tab"][aria-selected="true"] span { color: var(--cyan) !important; }
+input::placeholder, textarea::placeholder { color: #8899bb !important; }
+.stCaption, [data-testid="stCaptionContainer"] p { color: var(--text2) !important; }
+
 /* =======================================================
    📱 모바일 (768px 이하) — 포털 전용 보정
 ======================================================== */
