@@ -34,7 +34,7 @@ SEASON_DURATION_DAYS = 30        # 시즌 기본 기간 (관리자가 패널에�
 NEXT_SEASON_DELAY    = 3600      # 시즌 종료 후 새 시즌 자동 시작까지 대기 (초, 1시간)
 SEASON_RESET_GRACE   = 60        # 종료 판정 유예 (초) — 정확히 종료 시각에 동시 요청 충돌 방지
 
-# 🎉 시즌 홍보 팝업이 노출될 시즌 번호 (해당 시즌에만 표시)
+# 🎉 시즌 홍보 팝업이 노출될 시즌 번호 (해당 시즌에만 표시) — build 2
 #    새 시즌 홍보물을 올릴 때: assets 이미지 교체 + PROMO_SEASON(secrets/env) 값을 바꾸면 된다.
 PROMO_SEASON = int(get_secret("PROMO_SEASON", "3") or 3)
 
