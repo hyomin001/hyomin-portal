@@ -13,12 +13,16 @@ from utils.database import load_db, save_db, load_stats, save_stats, get_login_l
 from utils.core import hash_pw, hash_pw_bcrypt, verify_pw, is_legacy_hash, format_korean_money, get_net_worth, sync_user_data, ADMIN_HASH, ADMIN_LOGIN_ENABLED, verify_admin_password, password_problem, pull_user_data, get_online_users
 from utils.market_sync import run_market_sync
 from utils.css import GLOBAL_CSS
+from utils.loading_ui import inject_loading_ui
 from components.promo_popup import render_promo_popup
 
 # ==============================
 # 2. 페이지 기본 설정
 # ==============================
 st.set_page_config(page_title="HYOMIN PORTAL", page_icon="🌐", layout="wide", initial_sidebar_state="auto")
+
+# ── 전역 로딩 UI (버튼·탭·메뉴·폼 제출 시 반투명 오버레이 + 스피너) ──
+inject_loading_ui()
 
 # ── Google AdSense 소유권 확인 + 광고 코드 ──────────────────
 st.markdown("""
@@ -2377,35 +2381,36 @@ function copyMsg(type, btn) {{
             label_visibility="collapsed",
         )
         if st.button("📨 제출하기", use_container_width=True, key="fb_submit_btn"):
-            _cur_uid = st.session_state.get('logged_in_user', '')
-            if not _cur_uid:
-                st.warning("⚠️ 로그인 후 이용 가능합니다.")
-            elif not _fb_text.strip():
-                st.error("내용을 입력해주세요.")
-            else:
-                import html as _html_fb
-                _fb_list = load_db(_FEEDBACK_FILE, [])
-                if not isinstance(_fb_list, list): _fb_list = []
-                _today_str = datetime.now(KST).strftime("%Y-%m-%d")
-                _today_cnt = sum(1 for _f in _fb_list
-                                 if _f.get('uid') == _cur_uid
-                                 and _f.get('date', '').startswith(_today_str))
-                if _today_cnt >= 3:
-                    st.error("하루 최대 3건까지 제출 가능합니다.")
+            with st.spinner("의견을 등록하는 중..."):
+                _cur_uid = st.session_state.get('logged_in_user', '')
+                if not _cur_uid:
+                    st.warning("⚠️ 로그인 후 이용 가능합니다.")
+                elif not _fb_text.strip():
+                    st.error("내용을 입력해주세요.")
                 else:
-                    _new_fb = {
-                        "id":            f"{datetime.now(KST).strftime('%Y%m%d%H%M%S')}_{_cur_uid}",
-                        "uid":           _cur_uid,
-                        "type":          _fb_type,
-                        "text":          _html_fb.escape(_fb_text.strip()),
-                        "date":          datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
-                        "admin_checked": False,
-                    }
-                    _fb_list.insert(0, _new_fb)
-                    _fb_list = _fb_list[:300]
-                    save_db(_FEEDBACK_FILE, _fb_list)
-                    st.success("✅ 의견이 등록되었습니다! 감사합니다 😊")
-                    st.rerun()
+                    import html as _html_fb
+                    _fb_list = load_db(_FEEDBACK_FILE, [])
+                    if not isinstance(_fb_list, list): _fb_list = []
+                    _today_str = datetime.now(KST).strftime("%Y-%m-%d")
+                    _today_cnt = sum(1 for _f in _fb_list
+                                     if _f.get('uid') == _cur_uid
+                                     and _f.get('date', '').startswith(_today_str))
+                    if _today_cnt >= 3:
+                        st.error("하루 최대 3건까지 제출 가능합니다.")
+                    else:
+                        _new_fb = {
+                            "id":            f"{datetime.now(KST).strftime('%Y%m%d%H%M%S')}_{_cur_uid}",
+                            "uid":           _cur_uid,
+                            "type":          _fb_type,
+                            "text":          _html_fb.escape(_fb_text.strip()),
+                            "date":          datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
+                            "admin_checked": False,
+                        }
+                        _fb_list.insert(0, _new_fb)
+                        _fb_list = _fb_list[:300]
+                        save_db(_FEEDBACK_FILE, _fb_list)
+                        st.success("✅ 의견이 등록되었습니다! 감사합니다 😊")
+                        st.rerun()
         st.markdown("""
 <div style='color:var(--text2);font-size:0.75rem;margin-top:10px;line-height:1.6;'>
   · 하루 최대 3건 제출 가능<br>
@@ -2554,86 +2559,88 @@ detectDevice();
             l_pw = st.text_input("비밀번호", type="password", placeholder="비밀번호를 입력하세요")
 
             if st.button("🚀 로그인 및 계속하기", use_container_width=True):
-                users = load_db(USERS_FILE, {})
+                with st.spinner("로그인 확인 중..."):
+                    users = load_db(USERS_FILE, {})
 
-                # ── DB 기반 로그인 잠금 확인 ──────────────────────────────
-                if l_id and l_id in users:
-                    _fails, _lock_until = get_login_lock(l_id)
-                else:
-                    # 없는 아이디는 세션으로만 임시 추적 (brute-force 방어)
-                    _fails      = st.session_state.get('_anon_fails', 0)
-                    _lock_until = st.session_state.get('_anon_lock', 0)
+                    # ── DB 기반 로그인 잠금 확인 ──────────────────────────────
+                    if l_id and l_id in users:
+                        _fails, _lock_until = get_login_lock(l_id)
+                    else:
+                        # 없는 아이디는 세션으로만 임시 추적 (brute-force 방어)
+                        _fails      = st.session_state.get('_anon_fails', 0)
+                        _lock_until = st.session_state.get('_anon_lock', 0)
 
-                if time.time() < _lock_until:
-                    _remain = int(_lock_until - time.time())
-                    st.error(f"🔒 로그인 시도 초과. {_remain}초 후 다시 시도하세요.")
-                    st.stop()
-
-                # ── 관리자 로그인 (ADMIN_HASH: Secrets/환경변수) ────────────
-                if l_id == "admin":
-                    if verify_admin_password(l_pw):
-                        if "admin" not in users:
-                            users["admin"] = {"pw": ADMIN_HASH, "cash": 999_999_999_999,
-                                              "inventory": [], "equipped_title": "👑 절대신 창조주"}
-                            save_db(USERS_FILE, users)
-                        _do_login("admin", users, device_mode)
-                    elif not ADMIN_LOGIN_ENABLED:
-                        st.error("⚠️ 관리자 로그인이 설정되지 않았습니다. (ADMIN_HASH 미설정)")
+                    if time.time() < _lock_until:
+                        _remain = int(_lock_until - time.time())
+                        st.error(f"🔒 로그인 시도 초과. {_remain}초 후 다시 시도하세요.")
                         st.stop()
 
-                # ── 일반 유저 로그인 (bcrypt + 레거시 SHA-256 자동 마이그레이션) ──
-                elif l_id != "admin" and l_id in users and verify_pw(l_pw, users[l_id]['pw']):
-                    # 레거시 SHA-256 해시 감지 → 로그인 시점에 bcrypt로 자동 교체
-                    if is_legacy_hash(users[l_id]['pw']):
-                        users[l_id]['pw'] = hash_pw_bcrypt(l_pw)
-                        save_db(USERS_FILE, users)
-                    clear_login_lock(l_id)
-                    _do_login(l_id, users, device_mode)
+                    # ── 관리자 로그인 (ADMIN_HASH: Secrets/환경변수) ────────────
+                    if l_id == "admin":
+                        if verify_admin_password(l_pw):
+                            if "admin" not in users:
+                                users["admin"] = {"pw": ADMIN_HASH, "cash": 999_999_999_999,
+                                                  "inventory": [], "equipped_title": "👑 절대신 창조주"}
+                                save_db(USERS_FILE, users)
+                            _do_login("admin", users, device_mode)
+                        elif not ADMIN_LOGIN_ENABLED:
+                            st.error("⚠️ 관리자 로그인이 설정되지 않았습니다. (ADMIN_HASH 미설정)")
+                            st.stop()
 
-                # ── 로그인 실패 ───────────────────────────────────────────
-                else:
-                    _fails += 1
-                    if l_id and l_id in users:
-                        _lock_until_new = (time.time() + 30) if _fails >= 5 else 0.0
-                        set_login_lock(l_id, _fails, _lock_until_new)
+                    # ── 일반 유저 로그인 (bcrypt + 레거시 SHA-256 자동 마이그레이션) ──
+                    elif l_id != "admin" and l_id in users and verify_pw(l_pw, users[l_id]['pw']):
+                        # 레거시 SHA-256 해시 감지 → 로그인 시점에 bcrypt로 자동 교체
+                        if is_legacy_hash(users[l_id]['pw']):
+                            users[l_id]['pw'] = hash_pw_bcrypt(l_pw)
+                            save_db(USERS_FILE, users)
+                        clear_login_lock(l_id)
+                        _do_login(l_id, users, device_mode)
+
+                    # ── 로그인 실패 ───────────────────────────────────────────
                     else:
-                        st.session_state['_anon_fails'] = _fails
+                        _fails += 1
+                        if l_id and l_id in users:
+                            _lock_until_new = (time.time() + 30) if _fails >= 5 else 0.0
+                            set_login_lock(l_id, _fails, _lock_until_new)
+                        else:
+                            st.session_state['_anon_fails'] = _fails
+                            if _fails >= 5:
+                                st.session_state['_anon_lock'] = time.time() + 30
+
                         if _fails >= 5:
-                            st.session_state['_anon_lock'] = time.time() + 30
-
-                    if _fails >= 5:
-                        st.error("🔒 로그인 5회 실패. 30초 후 다시 시도하세요.")
-                    else:
-                        st.error(f"❌ 아이디 또는 비밀번호가 올바르지 않습니다. (남은 시도: {5 - _fails}회)")
-                        st.info("💡 혹시 비밀번호가 기억나지 않으시나요? 5월 1일 이후 서버 점검으로 비밀번호가 **1234**로 초기화된 적이 있습니다. 비밀번호가 1234인지 확인해보세요.")
+                            st.error("🔒 로그인 5회 실패. 30초 후 다시 시도하세요.")
+                        else:
+                            st.error(f"❌ 아이디 또는 비밀번호가 올바르지 않습니다. (남은 시도: {5 - _fails}회)")
+                            st.info("💡 혹시 비밀번호가 기억나지 않으시나요? 5월 1일 이후 서버 점검으로 비밀번호가 **1234**로 초기화된 적이 있습니다. 비밀번호가 1234인지 확인해보세요.")
 
         with tabs[1]:
             n_id = st.text_input("새 아이디", placeholder="사용할 아이디")
             n_pw = st.text_input("새 비밀번호", type="password", placeholder="비밀번호 설정")
             if st.button("✨ 계정 생성하기", use_container_width=True):
-                users    = load_db(USERS_FILE, {})
-                clean_id = n_id.strip()
-                _pw_problem = password_problem(n_pw)
-                if not re.match(r'^[a-zA-Z0-9가-힣_]{2,20}$', clean_id):
-                    st.error("⚠️ 아이디는 한글/영문/숫자/언더바(_)만 사용 가능하며 2~20자여야 합니다.")
-                elif clean_id in users or clean_id == "admin":
-                    st.error("⚠️ 이미 존재하는 아이디입니다.")
-                elif _pw_problem:
-                    st.error(f"⚠️ {_pw_problem}")
-                else:
-                    users[clean_id] = {
-                        "pw": hash_pw_bcrypt(n_pw), "cash": 500_000_000, "inventory": [],
-                        "equipped_title": "🌱 신규시민", "portfolio": {}, "real_estate": {},
-                        "rent_time": time.time(), "loan": 0, "loan_time": time.time(),
-                        "last_estate_reset": 0, "bulk_trade_date": "", "bulk_trade_count": 0,
-                        "crypto_portfolio": {}, "daily_quests": {}, "weapon_level": 0,
-                        "garage": {'cars': {}, 'active_tier': None},
-                    }
-                    save_db(USERS_FILE, users)
-                    stats = load_stats()
-                    stats["total_signups"] = stats.get("total_signups", 0) + 1
-                    save_stats(stats)
-                    st.success("🎉 가입 성공! 로그인 탭에서 로그인해주세요.")
+                with st.spinner("계정을 만드는 중..."):
+                    users    = load_db(USERS_FILE, {})
+                    clean_id = n_id.strip()
+                    _pw_problem = password_problem(n_pw)
+                    if not re.match(r'^[a-zA-Z0-9가-힣_]{2,20}$', clean_id):
+                        st.error("⚠️ 아이디는 한글/영문/숫자/언더바(_)만 사용 가능하며 2~20자여야 합니다.")
+                    elif clean_id in users or clean_id == "admin":
+                        st.error("⚠️ 이미 존재하는 아이디입니다.")
+                    elif _pw_problem:
+                        st.error(f"⚠️ {_pw_problem}")
+                    else:
+                        users[clean_id] = {
+                            "pw": hash_pw_bcrypt(n_pw), "cash": 500_000_000, "inventory": [],
+                            "equipped_title": "🌱 신규시민", "portfolio": {}, "real_estate": {},
+                            "rent_time": time.time(), "loan": 0, "loan_time": time.time(),
+                            "last_estate_reset": 0, "bulk_trade_date": "", "bulk_trade_count": 0,
+                            "crypto_portfolio": {}, "daily_quests": {}, "weapon_level": 0,
+                            "garage": {'cars': {}, 'active_tier': None},
+                        }
+                        save_db(USERS_FILE, users)
+                        stats = load_stats()
+                        stats["total_signups"] = stats.get("total_signups", 0) + 1
+                        save_stats(stats)
+                        st.success("🎉 가입 성공! 로그인 탭에서 로그인해주세요.")
     st.stop()
 
 

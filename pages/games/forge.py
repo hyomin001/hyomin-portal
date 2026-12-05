@@ -84,87 +84,88 @@ def render(market, nw):
                 st.warning(f"⏱️ 망치질 쿨다운... {cd_forge:.1f}초")
             else:
                 if st.button(btn_label, use_container_width=True):
-                    if st.session_state.global_cash < cost:
-                        st.error("잔액이 부족합니다!")
-                    elif use_ticket and "파괴방지권" not in st.session_state.inventory:
-                        st.error("⚠️ 파괴 방지권이 없습니다! (중복 클릭 감지)")
-                    else:
-                        set_cooldown("forge_action")
-                        uid = st.session_state.logged_in_user
-                        
-                        # 🛡️ [보안] DB 기준 잔액 재확인 (광클 이중 강화 방지)
-                        us = load_db(USERS_FILE, {})
-                        db_cash = us.get(uid, {}).get('cash', 0)
-                        
-                        if db_cash < cost:
-                            st.error("❌ 잔액 부족! (DB 재검증 실패)")
-                            st.stop()
-                            
-                        # DB에서 즉시 차감
-                        us[uid]['cash'] = db_cash - cost
-                        save_db(USERS_FILE, us)
-                        
-                        # 세션 동기화
-                        st.session_state.global_cash = us[uid]['cash']
-                        
-                        if use_ticket:
-                            st.session_state.inventory.remove("파괴방지권")
-                        
-                        is_cursed = us.get(uid, {}).get('cursed_forge', False)
-                        success = random.random() < (next_info['success'] / 100.0)
-                        
-                        if is_cursed:
-                            success = False
-                            us[uid]['cursed_forge'] = False
-                            save_db(USERS_FILE, us) # 저주 해제 상태 즉시 저장
-                            st.toast("💀 누군가의 불길한 기운이 개입했습니다...", icon="💀")
-                            time.sleep(1)
-
-                        if success:
-                            st.session_state.weapon_level += 1
-                            log_tx(uid, "강화", f"{next_info['name']} 강화 성공", -cost)
-                            sync_user_data()
-                            
-                            if st.session_state.weapon_level >= 10:
-                                st.balloons()
-                                market['news'] = f"🎆 [전설 탄생] {uid}님이 {next_info['name']} 강화에 성공했습니다!!!"
-                                save_market(market)
-                                
-                            st.success(f"✨ 강화 성공!! [{next_info['name']}]을(를) 획득했습니다!")
-                            st.rerun()
+                    with st.spinner("강화를 시도하는 중..."):
+                        if st.session_state.global_cash < cost:
+                            st.error("잔액이 부족합니다!")
+                        elif use_ticket and "파괴방지권" not in st.session_state.inventory:
+                            st.error("⚠️ 파괴 방지권이 없습니다! (중복 클릭 감지)")
                         else:
+                            set_cooldown("forge_action")
+                            uid = st.session_state.logged_in_user
+                        
+                            # 🛡️ [보안] DB 기준 잔액 재확인 (광클 이중 강화 방지)
+                            us = load_db(USERS_FILE, {})
+                            db_cash = us.get(uid, {}).get('cash', 0)
+                        
+                            if db_cash < cost:
+                                st.error("❌ 잔액 부족! (DB 재검증 실패)")
+                                st.stop()
+                            
+                            # DB에서 즉시 차감
+                            us[uid]['cash'] = db_cash - cost
+                            save_db(USERS_FILE, us)
+                        
+                            # 세션 동기화
+                            st.session_state.global_cash = us[uid]['cash']
+                        
                             if use_ticket:
-                                log_tx(uid, "강화", f"+{u_lv+1} 강화 실패 (방지권 사용)", -cost)
+                                st.session_state.inventory.remove("파괴방지권")
+                        
+                            is_cursed = us.get(uid, {}).get('cursed_forge', False)
+                            success = random.random() < (next_info['success'] / 100.0)
+                        
+                            if is_cursed:
+                                success = False
+                                us[uid]['cursed_forge'] = False
+                                save_db(USERS_FILE, us) # 저주 해제 상태 즉시 저장
+                                st.toast("💀 누군가의 불길한 기운이 개입했습니다...", icon="💀")
+                                time.sleep(1)
+
+                            if success:
+                                st.session_state.weapon_level += 1
+                                log_tx(uid, "강화", f"{next_info['name']} 강화 성공", -cost)
                                 sync_user_data()
-                                st.info("🛡️ 파괴 방지권이 빛을 발하며 무기를 보호했습니다! (수치 유지)")
+                            
+                                if st.session_state.weapon_level >= 10:
+                                    st.balloons()
+                                    market['news'] = f"🎆 [전설 탄생] {uid}님이 {next_info['name']} 강화에 성공했습니다!!!"
+                                    save_market(market)
+                                
+                                st.success(f"✨ 강화 성공!! [{next_info['name']}]을(를) 획득했습니다!")
                                 st.rerun()
                             else:
-                                is_destroyed = False
-                                if u_lv >= 9:
-                                    is_destroyed = True
-                                elif u_lv >= 4:
-                                    is_destroyed = random.random() < 0.5
-                                
-                                if is_destroyed:
-                                    st.session_state.weapon_level = 0
-                                    log_tx(uid, "강화", f"+{u_lv+1} 강화 파괴됨", -cost)
+                                if use_ticket:
+                                    log_tx(uid, "강화", f"+{u_lv+1} 강화 실패 (방지권 사용)", -cost)
                                     sync_user_data()
-                                    if u_lv >= 9:
-                                        market['news'] = f"💥 [단독] {uid}님의 {w_info['name']}이(가) 산산조각 났습니다..."
-                                        save_market(market)
-                                    st.error("💥 쿠장창! 무기가 처참하게 파괴되었습니다...")
-                                    st.snow()
+                                    st.info("🛡️ 파괴 방지권이 빛을 발하며 무기를 보호했습니다! (수치 유지)")
                                     st.rerun()
                                 else:
-                                    if u_lv >= 4:
-                                        log_tx(uid, "강화", f"+{u_lv+1} 강화 실패 (파괴 모면)", -cost)
+                                    is_destroyed = False
+                                    if u_lv >= 9:
+                                        is_destroyed = True
+                                    elif u_lv >= 4:
+                                        is_destroyed = random.random() < 0.5
+                                
+                                    if is_destroyed:
+                                        st.session_state.weapon_level = 0
+                                        log_tx(uid, "강화", f"+{u_lv+1} 강화 파괴됨", -cost)
                                         sync_user_data()
-                                        st.warning("💦 휴... 강화에 실패했지만, 기적적으로 무기가 파괴되지 않았습니다!")
+                                        if u_lv >= 9:
+                                            market['news'] = f"💥 [단독] {uid}님의 {w_info['name']}이(가) 산산조각 났습니다..."
+                                            save_market(market)
+                                        st.error("💥 쿠장창! 무기가 처참하게 파괴되었습니다...")
+                                        st.snow()
+                                        st.rerun()
                                     else:
-                                        log_tx(uid, "강화", f"+{u_lv+1} 강화 실패", -cost)
-                                        sync_user_data()
-                                        st.warning("💦 앗... 강화에 실패했습니다. (무기는 무사합니다)")
-                                    st.rerun()
+                                        if u_lv >= 4:
+                                            log_tx(uid, "강화", f"+{u_lv+1} 강화 실패 (파괴 모면)", -cost)
+                                            sync_user_data()
+                                            st.warning("💦 휴... 강화에 실패했지만, 기적적으로 무기가 파괴되지 않았습니다!")
+                                        else:
+                                            log_tx(uid, "강화", f"+{u_lv+1} 강화 실패", -cost)
+                                            sync_user_data()
+                                            st.warning("💦 앗... 강화에 실패했습니다. (무기는 무사합니다)")
+                                        st.rerun()
 
     if u_lv > 0:
         st.write("---")

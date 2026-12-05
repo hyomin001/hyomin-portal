@@ -128,37 +128,38 @@ def render(market, nw):
             current_cash = max(0, int(st.session_state.global_cash))
             buy_won = st.number_input("투자 금액 (원)", min_value=0, step=10_000, max_value=min(current_cash, 9007199254740991), value=0, format="%d", key="coin_buy_input_safe")
             if st.button("🟢 매수하기", use_container_width=True):
-                if buy_won <= 0: st.error("금액 입력 오류")
-                elif st.session_state.global_cash < buy_won: st.error("잔액 부족!")
-                else:
-                    qty_to_buy = buy_won / cur_p
-                    
-                    uid = st.session_state.logged_in_user
-                    # ✅ atomic 차감 — Race Condition 완전 방어
-                    if not atomic_deduct_cash(uid, buy_won):
-                        st.error("❌ 잔액 부족! (DB 원자적 차감 실패)")
+                with st.spinner("매수 주문을 처리하는 중..."):
+                    if buy_won <= 0: st.error("금액 입력 오류")
+                    elif st.session_state.global_cash < buy_won: st.error("잔액 부족!")
                     else:
-                        # 포트폴리오는 차감 성공 후 으로 업데이트
-                        from utils.database import _get_col
-                        col = _get_col(USERS_FILE)
-                        doc = col.find_one({"_id": "main"}, {uid: 1}) or {}
-                        cp_port = doc.get(uid, {}).get('crypto_portfolio', {})
-                        old_info = cp_port.get(sel_c, {'qty': 0, 'avg_price': 0})
-                        new_q = old_info['qty'] + qty_to_buy
-                        new_a = ((old_info['qty'] * old_info['avg_price']) + buy_won) / new_q if new_q > 0 else cur_p
-                        cp_port[sel_c] = {'qty': new_q, 'avg_price': new_a}
-                        col.update_one({"_id": "main"}, {"": {f"{uid}.crypto_portfolio": cp_port}})
+                        qty_to_buy = buy_won / cur_p
+                    
+                        uid = st.session_state.logged_in_user
+                        # ✅ atomic 차감 — Race Condition 완전 방어
+                        if not atomic_deduct_cash(uid, buy_won):
+                            st.error("❌ 잔액 부족! (DB 원자적 차감 실패)")
+                        else:
+                            # 포트폴리오는 차감 성공 후 으로 업데이트
+                            from utils.database import _get_col
+                            col = _get_col(USERS_FILE)
+                            doc = col.find_one({"_id": "main"}, {uid: 1}) or {}
+                            cp_port = doc.get(uid, {}).get('crypto_portfolio', {})
+                            old_info = cp_port.get(sel_c, {'qty': 0, 'avg_price': 0})
+                            new_q = old_info['qty'] + qty_to_buy
+                            new_a = ((old_info['qty'] * old_info['avg_price']) + buy_won) / new_q if new_q > 0 else cur_p
+                            cp_port[sel_c] = {'qty': new_q, 'avg_price': new_a}
+                            col.update_one({"_id": "main"}, {"": {f"{uid}.crypto_portfolio": cp_port}})
                         
-                        # 세션 동기화
-                        st.session_state.global_cash -= buy_won
-                        st.session_state.crypto_portfolio = cp_port
+                            # 세션 동기화
+                            st.session_state.global_cash -= buy_won
+                            st.session_state.crypto_portfolio = cp_port
                         
-                        log_tx(uid, "코인매수", f"{cd['name']} 매수", -int(buy_won))
-                        sync_user_data()
-                        st.success("✅ 매수 완료!")
-                        if sel_c == "HYO" and buy_won >= 1_000_000_000_000_000: 
-                            claim_hidden_title("pepe_all_in", "👑 [유일무이] 상남자특_김효민_믿음")
-                        st.rerun()
+                            log_tx(uid, "코인매수", f"{cd['name']} 매수", -int(buy_won))
+                            sync_user_data()
+                            st.success("✅ 매수 완료!")
+                            if sel_c == "HYO" and buy_won >= 1_000_000_000_000_000: 
+                                claim_hidden_title("pepe_all_in", "👑 [유일무이] 상남자특_김효민_믿음")
+                            st.rerun()
                     
         with tab_sell:
             actual_holding = st.session_state.get('crypto_portfolio', {}).get(sel_c, {}).get('qty', 0)
@@ -170,24 +171,25 @@ def render(market, nw):
                 sell_won = sell_qty * cur_p
                 st.caption(f"예상 수령액: {format_korean_money(int(sell_won))}")
                 if st.button(f"🔴 매도하기", use_container_width=True):
-                    uid_sell = st.session_state.logged_in_user
-                    from utils.database import _get_col
-                    col = _get_col(USERS_FILE)
-                    doc = col.find_one({"_id": "main"}, {uid_sell: 1}) or {}
-                    db_port = doc.get(uid_sell, {}).get('crypto_portfolio', {})
-                    actual_qty = db_port.get(sel_c, {}).get('qty', 0)
-                    if actual_qty <= 1e-10:
-                        st.error(f"⚠️ 보유량이 없습니다! (DB 재검증 실패)")
-                    else:
-                        real_sell_qty = min(sell_qty, actual_qty)
-                        real_sell_won = int(real_sell_qty * cur_p)
-                        db_port[sel_c]['qty'] -= real_sell_qty
-                        if db_port[sel_c]['qty'] < 1e-10: del db_port[sel_c]
-                        # ✅ 포트폴리오  + 현금 atomic 지급
-                        col.update_one({"_id": "main"}, {"": {f"{uid_sell}.crypto_portfolio": db_port}})
-                        atomic_add_cash(uid_sell, real_sell_won)
-                        # 세션 동기화
-                        st.session_state.crypto_portfolio = db_port
-                        st.session_state.global_cash += real_sell_won
-                        log_tx(uid_sell, "코인매도", f"{cd['name']} 매도", real_sell_won)
-                        sync_user_data(); st.success("✅ 매도 완료!"); st.rerun()
+                    with st.spinner("매도 주문을 처리하는 중..."):
+                        uid_sell = st.session_state.logged_in_user
+                        from utils.database import _get_col
+                        col = _get_col(USERS_FILE)
+                        doc = col.find_one({"_id": "main"}, {uid_sell: 1}) or {}
+                        db_port = doc.get(uid_sell, {}).get('crypto_portfolio', {})
+                        actual_qty = db_port.get(sel_c, {}).get('qty', 0)
+                        if actual_qty <= 1e-10:
+                            st.error(f"⚠️ 보유량이 없습니다! (DB 재검증 실패)")
+                        else:
+                            real_sell_qty = min(sell_qty, actual_qty)
+                            real_sell_won = int(real_sell_qty * cur_p)
+                            db_port[sel_c]['qty'] -= real_sell_qty
+                            if db_port[sel_c]['qty'] < 1e-10: del db_port[sel_c]
+                            # ✅ 포트폴리오  + 현금 atomic 지급
+                            col.update_one({"_id": "main"}, {"": {f"{uid_sell}.crypto_portfolio": db_port}})
+                            atomic_add_cash(uid_sell, real_sell_won)
+                            # 세션 동기화
+                            st.session_state.crypto_portfolio = db_port
+                            st.session_state.global_cash += real_sell_won
+                            log_tx(uid_sell, "코인매도", f"{cd['name']} 매도", real_sell_won)
+                            sync_user_data(); st.success("✅ 매도 완료!"); st.rerun()

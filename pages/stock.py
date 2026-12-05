@@ -656,20 +656,22 @@ def render(market, nw):
         with bc2:
             if st.button(f"🟢 {qty_input}주 매수", use_container_width=True,
                          disabled=trade_rem>0, key="btn_buy"):
-                set_cooldown(f"trade_{sid}")
-                if _safe_buy(qty_input, cp, sid):
-                    sync_user_data()
-                    st.success(f"✅ {qty_input}주 매수!")
-                    st.rerun()
+                with st.spinner("매수 주문을 처리하는 중..."):
+                    set_cooldown(f"trade_{sid}")
+                    if _safe_buy(qty_input, cp, sid):
+                        sync_user_data()
+                        st.success(f"✅ {qty_input}주 매수!")
+                        st.rerun()
 
         with bc3:
             if st.button(f"🔴 {qty_input}주 매도", use_container_width=True,
                          disabled=trade_rem>0, key="btn_sell"):
-                set_cooldown(f"trade_{sid}")
-                if _safe_sell(qty_input, cp, sid):
-                    sync_user_data()
-                    st.success(f"✅ {qty_input}주 매도!")
-                    st.rerun()
+                with st.spinner("매도 주문을 처리하는 중..."):
+                    set_cooldown(f"trade_{sid}")
+                    if _safe_sell(qty_input, cp, sid):
+                        sync_user_data()
+                        st.success(f"✅ {qty_input}주 매도!")
+                        st.rerun()
 
         with bc4:
             if st.button("💸 풀매도", use_container_width=True,
