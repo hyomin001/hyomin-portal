@@ -2120,7 +2120,8 @@ def render():
     from utils.core import sync_user_data
     from datetime import datetime, timedelta
 
-    uid = st.session_state.get('logged_in_user', '') or st.query_params.get('_gr_uid', '')
+    # 보안: 점수는 로그인한 본인 계정에만 저장한다. (?_gr_uid=남의아이디 차단)
+    uid = st.session_state.get('logged_in_user', '') or ''
     _cur_uid = uid
 
     # ── 던전 통계 로드 ──
@@ -2141,7 +2142,7 @@ def render():
     # _dresult는 render() 하단 declare_component에서 수신
     # 여기선 session_state에 임시 저장된 결과를 처리
     _pending = st.session_state.pop('_dungeon_pending', None)
-    if _pending and not st.session_state.get('dungeon_result_processed'):
+    if _pending:
         st.session_state.dungeon_result_processed = True
         is_win = bool(_pending.get('win', False))
         score  = int(_pending.get('score', 0))
@@ -2197,10 +2198,8 @@ def render():
                 }}
             )
 
-        # ✅ [BUG FIX] 처리 후 query params 클리어 → 새로고침/재진입 시 중복 처리 방지
+        # ✅ 처리 후 query params 클리어 → 새로고침/재진입 시 중복 처리 방지
         st.query_params.clear()
-        # ✅ [BUG FIX] 다음 판을 위해 처리 플래그 초기화
-        del st.session_state['dungeon_result_processed']
         st.rerun()
 
     # 게임 헤더 UI
@@ -2236,12 +2235,11 @@ def render():
     _dresult = _bridge(game_type="dungeon_result", key=f"bridge_dungeon_{_cur_uid}", default=None)
 
     if _dresult and isinstance(_dresult, dict) and _dresult.get('type') == 'dungeon_result':
-        if not st.session_state.get('dungeon_result_processed'):
+        _dsig = repr(sorted(_dresult.items()))
+        if st.session_state.get('_dungeon_result_sig') != _dsig:
+            st.session_state['_dungeon_result_sig'] = _dsig
             # 결과를 session_state에 저장 → 상단 처리 로직이 다음 rerun에서 처리
             st.session_state['_dungeon_pending'] = _dresult
-            st.session_state.pop('dungeon_result_processed', None)
             st.rerun()
-    if not _dresult:
-        st.session_state.pop('dungeon_result_processed', None)
 
     components.html(GAME_HTML, height=840, scrolling=False)

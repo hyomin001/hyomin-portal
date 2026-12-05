@@ -2244,8 +2244,9 @@ iframe[title="components.html"] {
     _result = _bridge(game_type="sniper_result", key=f"bridge_sniper_{_cur_uid}", default=None)
 
     if _result and isinstance(_result, dict) and _result.get('type') == 'sniper_result':
-        if not st.session_state.get('_sniper_saved'):
-            st.session_state['_sniper_saved'] = True
+        _sig = repr(sorted(_result.items()))
+        if st.session_state.get('_sniper_result_sig') != _sig:
+            st.session_state['_sniper_result_sig'] = _sig
             try:
                 _s_score = int(_result.get('score', 0))
                 _s_kills = int(_result.get('kills', 0))
@@ -2266,8 +2267,7 @@ iframe[title="components.html"] {
                             st.rerun()
             except Exception as _e:
                 import logging; logging.error(f"[sniper save] {_e}")
-    if not _result:
-        st.session_state.pop('_sniper_saved', None)
+
 
     # 게임 높이를 충분히 확보
     components.html(GAME_HTML, height=940, scrolling=False)

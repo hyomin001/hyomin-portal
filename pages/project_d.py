@@ -3262,8 +3262,9 @@ def render():
     _result = _bridge(game_type="marble_result", key=f"bridge_marble_{_cur_uid}", default=None)
 
     if _result and isinstance(_result, dict) and _result.get('type') == 'marble_result':
-        if not st.session_state.get('_marble_saved'):
-            st.session_state['_marble_saved'] = True
+        _sig = repr(sorted(_result.items()))
+        if st.session_state.get('_marble_result_sig') != _sig:
+            st.session_state['_marble_result_sig'] = _sig
             try:
                 _m_score = int(_result.get('score', 0))
                 _m_wins  = int(_result.get('wins', 0))
@@ -3292,7 +3293,6 @@ def render():
                             st.rerun()
             except Exception as _e:
                 import logging; logging.error(f"[marble save] {_e}")
-    if not _result:
-        st.session_state.pop('_marble_saved', None)
+
 
     components.html(GAME_HTML, height=960, scrolling=True)

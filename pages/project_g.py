@@ -1187,8 +1187,9 @@ def render():
     _result = _bridge(game_type="zombie_result", key=f"bridge_zombie_{_cur_uid}", default=None)
 
     if _result and isinstance(_result, dict) and _result.get('type') == 'zombie_result':
-        if not st.session_state.get('_zombie_saved'):
-            st.session_state['_zombie_saved'] = True
+        _sig = repr(sorted(_result.items()))
+        if st.session_state.get('_zombie_result_sig') != _sig:
+            st.session_state['_zombie_result_sig'] = _sig
             try:
                 _z_wave  = int(_result.get('wave', 0))
                 _z_score = int(_result.get('score', 0))
@@ -1209,7 +1210,6 @@ def render():
                             st.rerun()
             except Exception as _e:
                 import logging; logging.error(f"[zombie save] {_e}")
-    if not _result:
-        st.session_state.pop('_zombie_saved', None)
+
 
     components.html(GAME_HTML, height=730, scrolling=False)

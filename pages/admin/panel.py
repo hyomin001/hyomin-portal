@@ -667,8 +667,25 @@ def render(market, nw):
         records = market.get('season_records', {})
         if not records: st.info("아직 완료된 시즌이 없습니다.")
         else:
+            from utils.games import game_meta as _gm, format_game_score as _fgs
             for sn, rec in sorted(records.items(), key=lambda x: int(x[0]), reverse=True):
-                st.markdown(f"**시즌 {sn}**\n- 🥇 1위: {rec.get('rank1','?')}\n- 🥈 2위: {rec.get('rank2','?')}\n- 🥉 3위: {rec.get('rank3','?')}")
+                _lines = [f"**시즌 {sn}**"]
+                for _i, _medal in ((1, "🥇"), (2, "🥈"), (3, "🥉")):
+                    _e = rec.get(f"rank{_i}")
+                    if isinstance(_e, dict):
+                        _lines.append(f"- {_medal} {_i}위: {_e.get('uid', '?')} · {format_korean_money(_e.get('net_worth', 0))}")
+                    elif _e:
+                        _lines.append(f"- {_medal} {_i}위: {_e}")
+                st.markdown("\n".join(_lines))
+                _ch = rec.get('game_champions', {})
+                if isinstance(_ch, dict) and _ch:
+                    _ch_txt = []
+                    for _gid, _c in _ch.items():
+                        if not isinstance(_c, dict) or not _c.get('top_user'):
+                            continue
+                        _ch_txt.append(f"{_gm(_gid).get('icon','🎮')} {_gm(_gid).get('name', _gid)}: {_c.get('top_user')} ({_fgs(_gid, _c.get('top_score', 0))})")
+                    if _ch_txt:
+                        st.caption(" | ".join(_ch_txt))
         st.write("---")
         st.markdown("### 🔑 전체 비밀번호 초기화")
         st.caption("⚠️ admin 제외 모든 유저 비밀번호를 **1234** 로 초기화합니다.")

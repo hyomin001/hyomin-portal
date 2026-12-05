@@ -3486,8 +3486,9 @@ def render():
     _career_result = _career_bridge(game_type="soccer11_career_state", key=f"bridge_soccer11_career_{_cur_uid}", default=None)
 
     if _result and isinstance(_result, dict) and _result.get('type') == 'soccer11_result':
-        if not st.session_state.get('_soccer11_saved'):
-            st.session_state['_soccer11_saved'] = True
+        _sig = repr(sorted(_result.items()))
+        if st.session_state.get('_soccer11_result_sig') != _sig:
+            st.session_state['_soccer11_result_sig'] = _sig
             try:
                 _s_score = int(_result.get('score', 0))
                 _s_opp   = int(_result.get('opp', 0))
@@ -3523,8 +3524,7 @@ def render():
                             st.toast(f"⚽ 한 경기 최다 득점 {_s_score}골 저장!", icon="🏆")
             except Exception as _e:
                 import logging; logging.error(f"[soccer11 save] {_e}")
-    if not _result:
-        st.session_state.pop('_soccer11_saved', None)
+
 
     if _league_result and isinstance(_league_result, dict) and _league_result.get('type') == 'soccer11_league_state':
         try:

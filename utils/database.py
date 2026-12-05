@@ -205,12 +205,47 @@ def get_estate_initial_listings(em):
             result.append({"eid": eid, "remaining": remaining_initial, "price": info["base_price"], "is_initial": True})
     return result
 
-def load_clan_db():  return load_db(CLAN_FILE, {})
+def load_clan_db():
+    """클랜 도큐먼트를 읽어 옛 형식(owner 등)을 현재 형식으로 보정한다.
+
+    초기 버전 클랜은 'owner' 키를 썼고 icon/member_ranks가 없을 수 있다.
+    그대로 두면 클랜 페이지·관리자 패널이 KeyError로 통째로 죽는다.
+    """
+    clans = load_db(CLAN_FILE, {})
+    if not isinstance(clans, dict):
+        return {}
+    for _name, cd in clans.items():
+        if not isinstance(cd, dict):
+            continue
+        members = cd.get('members')
+        if not isinstance(members, list):
+            members = []
+        cd['members'] = members
+        if not cd.get('leader'):
+            cd['leader'] = cd.get('owner') or (members[0] if members else '')
+        if cd.get('leader') and cd['leader'] not in members:
+            members.insert(0, cd['leader'])
+        ranks = cd.get('member_ranks')
+        if not isinstance(ranks, dict):
+            ranks = {}
+        cd['member_ranks'] = {
+            m: (ranks.get(m) or ("클랜장" if m == cd.get('leader') else "일반멤버"))
+            for m in members
+        }
+        cd.setdefault('icon', '🏰')
+        cd.setdefault('bank', 0)
+        cd.setdefault('desc', '')
+        if not isinstance(cd.get('join_requests'), list):
+            cd['join_requests'] = []
+    return clans
+
 def save_clan_db(data): save_db(CLAN_FILE, data)
 
 def get_user_clan(uid):
     clans = load_clan_db()
     for cname, cdata in clans.items():
+        if not isinstance(cdata, dict):
+            continue
         if uid in cdata.get('members', []): return cname
     return None
 
@@ -225,6 +260,7 @@ def save_market(data):
 # ══════════════════════════════════════════════════════════════
 
 _GAME_META = {
+    # 이름·단위의 정본은 utils/games.py. 여기 값은 레거시 키 호환용이다.
     "academy":       {"name": "AI 아카데미",        "fmt": lambda s: f"{s:,}점"},
     "zombie_war":    {"name": "좀비 전쟁",           "fmt": lambda s: f"{s:,}점"},
     "terminal":      {"name": "THE TERMINAL",        "fmt": lambda s: f"{s:,}점"},
@@ -251,20 +287,38 @@ def save_leaderboard(data: dict):
 def update_leaderboard(game_id: str, user_name: str, score) -> bool:
     """
     게임 종료 시 호출 — 현재 유저 점수가 기존 1위보다 높으면 갱신.
+
+    이전 구현은 리더보드 도큐먼트 전체를 읽고 통째로 덮어써서, 동시에 두 게임이
+    끝나면 한쪽 기록이 사라졌다(시즌 챔피언에서 게임이 통째로 빠지던 원인).
+    이제는 해당 게임 키만 $set으로 갱신해 다른 게임 기록을 건드리지 않는다.
+
     반환값: True = 신규 1위 달성, False = 기록 미달성
     """
     try:
-        lb = load_leaderboard()
-        prev = lb.get(game_id, {})
-        if score > prev.get("top_score", -1):
-            lb[game_id] = {
-                "top_user":  user_name,
-                "top_score": score,
-                "date":      datetime.now(KST).strftime("%Y-%m-%d"),
-            }
-            save_leaderboard(lb)
-            return True
+        score = int(score)
+    except (TypeError, ValueError):
         return False
+    if score < 0:
+        return False
+    try:
+        col = _get_col(LEADERBOARD_FILE)
+        if col is None:
+            return False
+        doc = col.find_one({"_id": "main"}, {game_id: 1})
+        prev = (doc or {}).get(game_id) or {}
+        try:
+            prev_score = int(prev.get("top_score", -1))
+        except (TypeError, ValueError):
+            prev_score = -1
+        if score <= prev_score:
+            return False
+        entry = {
+            "top_user":  user_name,
+            "top_score": score,
+            "date":      datetime.now(KST).strftime("%Y-%m-%d"),
+        }
+        col.update_one({"_id": "main"}, {"$set": {game_id: entry}}, upsert=True)
+        return True
     except Exception as e:
         logging.error(f"[update_leaderboard] {game_id} 업데이트 실패: {e}")
         return False
@@ -369,7 +423,7 @@ def _save_season_snapshot(market: dict) -> None:
         rankings = []
 
         for uid, ud in doc.items():
-            if uid in ("_id", "admin"):
+            if uid in ("_id", "admin", "") or not isinstance(ud, dict):
                 continue
             w = ud.get("cash", 0) - ud.get("loan", 0)
             for sid, pd in ud.get("portfolio", {}).items():
@@ -391,16 +445,33 @@ def _save_season_snapshot(market: dict) -> None:
             record[f"rank{i+1}"] = {"uid": uid, "net_worth": w}
 
         # ── 게임별 1위 기록도 함께 스냅샷 ──
+        #    정본은 유저별 게임 기록이다. 리더보드에 한 번도 기록되지 않은 게임
+        #    (예: 좀비 아포칼립스)도 빠지지 않도록 두 소스를 합쳐 집계한다.
         try:
-            lb = load_leaderboard()
-            record["game_champions"] = {
-                game_id: {
-                    "top_user":  entry.get("top_user", "?"),
-                    "top_score": entry.get("top_score", 0),
-                    "date":      entry.get("date", ""),
-                }
-                for game_id, entry in lb.items()
-            }
+            from utils.games import collect_game_champions
+            users_only = {k: v for k, v in doc.items() if k != "_id"}
+            today = datetime.now(KST).strftime("%Y-%m-%d")
+            champions = collect_game_champions(users_only, date=today)
+            try:
+                lb = load_leaderboard() or {}
+            except Exception:
+                lb = {}
+            for game_id, entry in lb.items():
+                if not isinstance(entry, dict):
+                    continue
+                try:
+                    lb_score = int(entry.get("top_score", 0))
+                except (TypeError, ValueError):
+                    lb_score = 0
+                cur = champions.get(game_id)
+                if cur is None or lb_score > cur.get("top_score", 0):
+                    champions[game_id] = {
+                        "top_user":  entry.get("top_user", "?"),
+                        "top_score": lb_score,
+                        "date":      entry.get("date", today),
+                    }
+            record["game_champions"] = champions
+            record["game_champions_all_games"] = True
         except Exception as _ge:
             logging.warning(f"[_save_season_snapshot] 게임 챔피언 스냅샷 실패: {_ge}")
             record["game_champions"] = {}
@@ -462,7 +533,9 @@ def reset_season_records(market: dict) -> bool:
             "sniper":        {"score": 0, "grade": "", "clears": []},
             "invest_marble": {"score": 0, "wins": 0},
             "dungeon":       {"score": 0},
-            "terminal":      {"score": 0},
+            "terminal":      {"score": 0, "stage": 0},
+            "soccer11":      {"score": 0, "wins": 0, "matches": 0},
+            "academy":       {"score": 0},
         }
         empty_dungeon = {"best_score": 0, "best_kills": 0, "clears": 0, "games_played": 0}
         empty_marble  = {"wins": 0, "losses": 0, "games_played": 0, "best_net_worth": 0}

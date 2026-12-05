@@ -101,9 +101,9 @@ def render(market, nw):
                             if not atomic_deduct_cash(uid, info['base_price']):
                                 st.error("❌ 잔액 부족! (DB 원자적 차감 실패)")
                             else:
-                                # 부동산 보유 
+                                # 부동산 보유 +1 (예전 코드는 잘못된 update 연산자로 저장되지 않았다)
                                 col = _get_col(USERS_FILE)
-                                col.update_one({"_id": "main"}, {"": {f"{uid}.real_estate.{eid}": 1}})
+                                col.update_one({"_id": "main"}, {"$inc": {f"{uid}.real_estate.{eid}": 1}})
                                 # 세션 동기화
                                 st.session_state.global_cash -= info['base_price']
                                 if 'real_estate' not in st.session_state:
@@ -177,8 +177,8 @@ def render(market, nw):
                                     st.error("❌ 잔액 부족! (DB 원자적 차감 실패)")
                                 else:
                                     col = _get_col(USERS_FILE)
-                                    # 구매자 부동산 
-                                    col.update_one({"_id": "main"}, {"": {f"{uid}.real_estate.{eid}": 1}})
+                                    # 구매자 부동산 +1
+                                    col.update_one({"_id": "main"}, {"$inc": {f"{uid}.real_estate.{eid}": 1}})
                                     # 세션 동기화
                                     st.session_state.global_cash -= target["price"]
                                     if 'real_estate' not in st.session_state:
@@ -192,8 +192,11 @@ def render(market, nw):
                                     # ✅ 판매자에게 atomic 지급
                                     seller = target["seller"]
                                     atomic_add_cash(seller, target["price"])
-                                    # 판매자 부동산 
-                                    col.update_one({"_id": "main"}, {"": {f"{seller}.real_estate.{eid}": -1}})
+                                    # 판매자 부동산 -1 (0 미만으로 내려가지 않게)
+                                    col.update_one(
+                                        {"_id": "main", f"{seller}.real_estate.{eid}": {"$gte": 1}},
+                                        {"$inc": {f"{seller}.real_estate.{eid}": -1}},
+                                    )
                                     if seller not in em3["owner_counts"]: em3["owner_counts"][seller] = {}
                                     em3["owner_counts"][seller][eid] = max(0, em3["owner_counts"][seller].get(eid, 0) - 1)
                                     log_tx(seller, "부동산판매", f"{info['name']} 판매 완료", target["price"])

@@ -535,8 +535,8 @@ def render(market, nw):
 
         # ── 보유 포지션 ──
         my_info = st.session_state.portfolio.get(sid, {'qty': 0, 'avg_price': 0})
-        my_qty  = my_info.get('qty', 0)
-        my_avg  = my_info.get('avg_price', 0)
+        my_qty  = my_info.get('qty', 0) or 0
+        my_avg  = my_info.get('avg_price', my_info.get('avg', 0)) or 0
 
         if my_qty > 0:
             my_eval = my_qty * cp
@@ -612,8 +612,11 @@ def render(market, nw):
                 st.error("잔액 부족! (DB 검증 실패)"); return False
             st.session_state.global_cash -= total
             old   = st.session_state.portfolio.get(sid_, {'qty': 0, 'avg_price': 0})
-            new_q = old['qty'] + qty
-            new_a = ((old['qty'] * old['avg_price']) + total) / new_q
+            # 예전 저장 형식('avg')도 함께 읽는다 — KeyError 방지
+            old_qty = old.get('qty', 0) or 0
+            old_avg = old.get('avg_price', old.get('avg', 0)) or 0
+            new_q = old_qty + qty
+            new_a = ((old_qty * old_avg) + total) / new_q if new_q > 0 else price
             st.session_state.portfolio[sid_] = {'qty': new_q, 'avg_price': new_a}
             log_tx(st.session_state.logged_in_user, "주식매수",
                    f"{market['stock_data'][sid_]['name']} {qty}주 매수", -total)

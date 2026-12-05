@@ -1194,8 +1194,9 @@ def render():
     _result = _bridge(game_type="racing_result", key=f"bridge_racing_{_cur_uid}", default=None)
 
     if _result and isinstance(_result, dict) and _result.get('type') == 'racing_result':
-        if not st.session_state.get('_racing_saved'):
-            st.session_state['_racing_saved'] = True
+        _sig = repr(sorted(_result.items()))
+        if st.session_state.get('_racing_result_sig') != _sig:
+            st.session_state['_racing_result_sig'] = _sig
             try:
                 _r_score = int(_result.get('score', 0))
                 _r_dist  = float(_result.get('dist', 0.0))
@@ -1214,7 +1215,6 @@ def render():
                             st.rerun()
             except Exception as _e:
                 import logging; logging.error(f"[racing save] {_e}")
-    if not _result:
-        st.session_state.pop('_racing_saved', None)
+
 
     components.html(GAME_HTML, height=900, scrolling=False)

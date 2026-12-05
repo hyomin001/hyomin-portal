@@ -1176,8 +1176,9 @@ def render():
     _result = _bridge(game_type="fighter_result", key=f"bridge_fighter_{_cur_uid}", default=None)
 
     if _result and isinstance(_result, dict) and _result.get('type') == 'fighter_result':
-        if not st.session_state.get('_fighter_saved'):
-            st.session_state['_fighter_saved'] = True
+        _sig = repr(sorted(_result.items()))
+        if st.session_state.get('_fighter_result_sig') != _sig:
+            st.session_state['_fighter_result_sig'] = _sig
             try:
                 _f_score    = int(_result.get('score', 0))
                 _f_perfects = int(_result.get('perfects', 0))
@@ -1197,7 +1198,6 @@ def render():
                             st.rerun()
             except Exception as _e:
                 import logging; logging.error(f"[fighter save] {_e}")
-    if not _result:
-        st.session_state.pop('_fighter_saved', None)
+
 
     components.html(GAME_HTML, height=730, scrolling=False)

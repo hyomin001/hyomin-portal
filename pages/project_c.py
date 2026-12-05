@@ -2669,19 +2669,28 @@ def render():
             st.success(f"💰 STAGE {stage_num} 클리어 보상: +{total_reward:,}원{bonus_str}")
 
         # ── 리더보드 업데이트 ──
-        from utils.database import load_db, save_db, update_leaderboard
+        #  유저 도큐먼트 전체를 덮어쓰지 않고 내 터미널 기록만 $set (다른 기록 보존)
+        from utils.database import _get_col, update_leaderboard
         from utils.config import USERS_FILE as _UF
-        _users_c = load_db(_UF, {})
-        _uname = _users_c.get(uid, {}).get('nickname', uid)
         _cleared_cnt = len(st.session_state.terminal_cleared)
-        update_leaderboard('terminal', _uname, _cleared_cnt)
-        # game_records에도 저장
-        if uid in _users_c:
-            _gr = _users_c[uid].setdefault('game_records', {})
-            if _cleared_cnt > _gr.get('terminal', {}).get('score', 0):
-                _gr['terminal'] = {'score': _cleared_cnt, 'stage': stage_num}
-                _users_c[uid]['game_records'] = _gr
-                save_db(_UF, _users_c)
+        try:
+            _col = _get_col(_UF)
+            _udoc = (_col.find_one({"_id": "main"}, {uid: 1}) or {}).get(uid, {}) if _col is not None else {}
+            _uname = _udoc.get('nickname', uid) if isinstance(_udoc, dict) else uid
+            update_leaderboard('terminal', _uname, _cleared_cnt)
+            _prev = 0
+            if isinstance(_udoc, dict):
+                try:
+                    _prev = int(_udoc.get('game_records', {}).get('terminal', {}).get('score', 0) or 0)
+                except (TypeError, ValueError):
+                    _prev = 0
+            if _col is not None and _cleared_cnt > _prev:
+                _col.update_one({"_id": "main"}, {"$set": {
+                    f"{uid}.game_records.terminal.score": _cleared_cnt,
+                    f"{uid}.game_records.terminal.stage": stage_num,
+                }})
+        except Exception as _e:
+            import logging; logging.error(f"[terminal save] {_e}")
 
         sync_user_data()
 

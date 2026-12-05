@@ -27,6 +27,20 @@ def render(market, nw):
                 g['active_tier'] = None
 
     garage = my_data['garage']
+    # 옛 저장 형식 보정: 파츠 레벨/파손 플래그가 없는 차량 때문에 페이지가 죽지 않게
+    if not isinstance(garage.get('cars'), dict):
+        garage['cars'] = {}
+    for _t, _cd in list(garage['cars'].items()):
+        if not isinstance(_cd, dict):
+            _cd = {}
+            garage['cars'][_t] = _cd
+        for _k in ('engine_lv', 'suspension_lv', 'bumper_lv'):
+            try:
+                _cd[_k] = int(_cd.get(_k, 0) or 0)
+            except (TypeError, ValueError):
+                _cd[_k] = 0
+        _cd.setdefault('needs_repair', False)
+    garage.setdefault('active_tier', None)
     CAR_TIERS = [
         {"tier": "0", "name": "2021년형 컴팩트 박스카", "emoji": "🚙", "color": "#A0A0A0", "price": 10_000_000_000},
         {"tier": "1", "name": "터보차저 스포츠 세단", "emoji": "🚗", "color": "#00E5FF", "price": 500_000_000_000},
@@ -45,7 +59,7 @@ def render(market, nw):
             
             sel_active = st.selectbox(
                 "🏁 메인(출전) 차량 선택", owned_tiers, index=owned_tiers.index(garage['active_tier']),
-                format_func=lambda t: f"{next(c['emoji'] for c in CAR_TIERS if c['tier']==t)} {next(c['name'] for c in CAR_TIERS if c['tier']==t)}"
+                format_func=lambda t: f"{next((c['emoji'] for c in CAR_TIERS if c['tier']==t), '🚗')} {next((c['name'] for c in CAR_TIERS if c['tier']==t), f'차량 {t}')}"
             )
 
             if sel_active != garage['active_tier']:
@@ -54,7 +68,7 @@ def render(market, nw):
 
             active_t = garage['active_tier']
             cur_car_data = garage['cars'][active_t]
-            cur_tier_info = next(c for c in CAR_TIERS if c['tier'] == active_t)
+            cur_tier_info = next((c for c in CAR_TIERS if c['tier'] == active_t), CAR_TIERS[0])
             total_lv = cur_car_data['engine_lv'] + cur_car_data['suspension_lv'] + cur_car_data['bumper_lv']
 
             st.markdown(f"""
@@ -66,7 +80,7 @@ def render(market, nw):
             """, unsafe_allow_html=True)
             st.write("---")
 
-            if cur_car_data['needs_repair']:
+            if cur_car_data.get('needs_repair'):
                 st.error("🚨 앗! 심각한 차량 파손이 감지되었습니다!")
                 st.markdown("### 💥 뒷범퍼 및 백판넬 대파")
                 st.caption("차량이 파손된 상태에서는 튜닝 및 레이싱 출전이 불가능합니다.")

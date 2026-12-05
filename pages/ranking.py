@@ -26,7 +26,7 @@ def render(market, nw):
         car_tier_map = {"0": "🚙 컴팩트 박스카", "1": "🚗 스포츠 세단", "2": "🏎️ V12 하이퍼카", "3": "🚀 은하철도"}
         
         for uid_r, udata in users_all.items():
-            if uid_r == "admin": continue
+            if uid_r in ("admin", "_id", "") or not isinstance(udata, dict): continue
             w = udata.get('cash', 0) - udata.get('loan', 0)
             
             for sid, p in udata.get('portfolio', {}).items():
@@ -157,7 +157,7 @@ def render(market, nw):
         week_start = (now_kst - timedelta(days=now_kst.weekday())).replace(hour=0,minute=0,second=0,microsecond=0)
         dungeon_scores = []
         for uid_r, udata in users_all.items():
-            if uid_r == "admin": continue
+            if uid_r in ("admin", "_id", "") or not isinstance(udata, dict): continue
             ds = udata.get('dungeon_stats', {})
             weekly = udata.get('dungeon_weekly', {})
             # 주간 기록이 있으면 주간 점수, 없으면 최고점수로 fallback
@@ -197,79 +197,46 @@ def render(market, nw):
         else:
             st.info("이번 주 던전런 기록이 없습니다. 지금 바로 도전해보세요! ⚔️")
 
-        # ── 게임별 1위 기록 ──
+        # ── 게임별 1위 기록 (레지스트리의 모든 미니게임) ──
         st.markdown("---")
         st.markdown("### 🎮 게임별 역대 1위 기록")
 
-        GAME_DEFS = [
-            {
-                "key": "sniper",   "icon": "🎯", "name": "라인 배틀 저격전",
-                "score_label": "점수", "score_key": "score",
-                "sub_fn": lambda d: f"킬 {d.get('kills',0)} · Wave {d.get('wave',1)}"
-            },
-            {
-                "key": "zombie",   "icon": "🧟", "name": "좀비 아포칼립스",
-                "score_label": "최고 웨이브", "score_key": "wave",
-                "sub_fn": lambda d: f"점수 {d.get('score',0):,} · 킬 {d.get('kills',0)}"
-            },
-            {
-                "key": "racing",   "icon": "🏎️", "name": "네온 도주 레이싱",
-                "score_label": "점수", "score_key": "score",
-                "sub_fn": lambda d: f"거리 {d.get('dist',0):.1f}km"
-            },
-            {
-                "key": "fighter",  "icon": "🥊", "name": "스트리트 파이터 EX",
-                "score_label": "점수", "score_key": "score",
-                "sub_fn": lambda d: f"퍼펙트 {d.get('perfects',0)}회"
-            },
-            {
-                "key": "invest_marble", "icon": "🌍", "name": "인베스트 마블 ULTRA",
-                "score_label": "최고 순자산", "score_key": "score",
-                "fmt_fn": lambda sv: f"₩{sv:,}",
-                "sub_fn": lambda d: f"승리 {d.get('wins',0)}회"
-            },
-            {
-                "key": "terminal", "icon": "💻", "name": "터미널 방탈출",
-                "score_label": "클리어 스테이지", "score_key": "score",
-                "fmt_fn": lambda sv: f"STAGE {sv}/20",
-                "sub_fn": lambda d: f"최고 스테이지 {d.get('stage',0)}"
-            },
-        ]
+        from utils.games import (
+            GAME_ORDER as _GAME_ORDER, game_meta as _game_meta,
+            game_score as _game_score, format_game_score as _fmt_game_score,
+            game_sub_text as _game_sub_text,
+        )
 
         cols = st.columns(2)
-        for gi, gdef in enumerate(GAME_DEFS):
+        for gi, gid in enumerate(_GAME_ORDER):
             scores = []
             for uid_r, udata in users_all.items():
-                if uid_r == "admin": continue
-                rec = udata.get('game_records', {}).get(gdef['key'], {})
-                sv = rec.get(gdef['score_key'], 0)
+                if uid_r in ("admin", "_id", "") or not isinstance(udata, dict):
+                    continue
+                sv = _game_score(udata, gid)
                 if sv > 0:
                     scores.append({
                         'uid': uid_r,
                         'title': udata.get('equipped_title', '🌱 신규시민'),
                         'score': sv,
-                        'data': rec,
+                        'data': udata,
                     })
             scores.sort(key=lambda x: x['score'], reverse=True)
+            gmeta = _game_meta(gid)
 
             with cols[gi % 2]:
-                st.markdown(f"#### {gdef['icon']} {gdef['name']}")
+                st.markdown(f"#### {gmeta.get('icon','🎮')} {gmeta.get('name', gid)}")
                 if not scores:
-                    st.info(f"아직 기록 없음")
+                    st.info("아직 기록 없음")
                 else:
                     gmedals = ["🥇","🥈","🥉","4위","5위"]
                     for i, s in enumerate(scores[:5]):
                         me = "🫵" if s['uid'] == st.session_state.logged_in_user else ""
                         col_str = "#FFD600" if i==0 else "#C0C0C0" if i==1 else "#CD7F32" if i==2 else "#00E5FF"
-                        s_uid   = html.escape(s['uid'])
-                        s_ttl   = html.escape(s['title'])
-                        sub_txt = html.escape(gdef['sub_fn'](s['data']))
-                        if 'fmt_fn' in gdef:
-                            score_disp = gdef['fmt_fn'](s['score'])
-                        elif gdef['score_key'] == 'score':
-                            score_disp = f"{s['score']:,}"
-                        else:
-                            score_disp = f"Wave {s['score']}"
+                        s_uid   = html.escape(str(s['uid']))
+                        s_ttl   = html.escape(str(s['title']))
+                        sub_txt = html.escape(_game_sub_text(s['data'], gid))
+                        score_disp = html.escape(_fmt_game_score(gid, s['score']))
                         st.markdown(f"""
 <div style='background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:10px;padding:10px 14px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;'>
   <div style='display:flex;align-items:center;gap:8px;'>
@@ -280,7 +247,7 @@ def render(market, nw):
     </div>
   </div>
   <div style='text-align:right;'>
-    <div style='font-weight:900;color:{col_str};font-size:0.95rem;'>{gdef["icon"]} {score_disp}</div>
+    <div style='font-weight:900;color:{col_str};font-size:0.95rem;'>{gmeta.get("icon","🎮")} {score_disp}</div>
     <div style='font-size:0.75rem;color:#B0BAC8;'>{sub_txt}</div>
   </div>
 </div>""", unsafe_allow_html=True)
@@ -290,7 +257,7 @@ def render(market, nw):
         st.markdown("#### 🌍 인베스트 마블 최고 순자산 TOP 5")
         marble_scores = []
         for uid_r, udata in users_all.items():
-            if uid_r == "admin": continue
+            if uid_r in ("admin", "_id", "") or not isinstance(udata, dict): continue
             ms = udata.get('marble_stats', {})
             bw = ms.get('best_net_worth', 0)
             if bw > 0:
@@ -382,12 +349,12 @@ def render(market, nw):
             # 글이 많아도 화면이 길어지지 않게 고정 높이의 스크롤 박스 생성
             with st.container(height=600):
                 for c in reversed(all_c[-100:]): # 최근 100개까지만 표시
-                    is_me = (c['name'] == st.session_state.logged_in_user)
+                    is_me = (c.get('name', '') == st.session_state.logged_in_user)
                     border = "border-left: 4px solid #00E5FF;" if is_me else "border-left: 4px solid #334155;"
                     me_badge = " <span style='background:#00E5FF;color:#000;font-size:0.7rem;padding:2px 6px;border-radius:4px;font-weight:900;'>나</span>" if is_me else ""
                     
                     # 🛡️ XSS 방어: 이름, 칭호, 내용 모두 안전하게 변환
-                    s_name    = html.escape(c['name'])
+                    s_name    = html.escape(str(c.get('name', '?')))
                     s_ctitle  = html.escape(c.get('title', ''))
                     s_comment = html.escape(c.get('comment', ''))
                     

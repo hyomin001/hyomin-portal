@@ -295,6 +295,38 @@ textarea, .stTextArea textarea {
 # ==========================================
 # 🎯 메인 렌더링
 # ==========================================
+def _save_academy_best(score: int) -> None:
+    """AI 모의고사 최고 점수를 유저 기록 + 전역 리더보드에 저장.
+
+    시즌 게임 챔피언 집계에 AI 아카데미도 포함되도록 한다.
+    (로그인 세션이 없으면 아무 것도 하지 않는다.)
+    """
+    uid = st.session_state.get('logged_in_user', '')
+    if not uid or isinstance(score, bool) or not isinstance(score, (int, float)):
+        return
+    try:
+        from utils.database import _get_col, update_leaderboard
+        from utils.config import USERS_FILE
+        col = _get_col(USERS_FILE)
+        if col is None:
+            return
+        doc = col.find_one({"_id": "main"}, {uid: 1})
+        if not doc or uid not in doc:
+            return
+        udata = doc[uid] or {}
+        try:
+            prev = int(udata.get('game_records', {}).get('academy', {}).get('score', 0) or 0)
+        except (TypeError, ValueError):
+            prev = 0
+        score = int(score)
+        if score > prev:
+            col.update_one({"_id": "main"},
+                           {"$set": {f"{uid}.game_records.academy.score": score}})
+            update_leaderboard('academy', udata.get('nickname', uid), score)
+    except Exception:
+        pass
+
+
 def render(market=None, nw=None):
     st.markdown(ACADEMY_CSS, unsafe_allow_html=True)
 
@@ -498,6 +530,7 @@ def render(market=None, nw=None):
                     ss.streak = 0
 
                 ss.best_score = max(ss.get("best_score", 0), score)
+                _save_academy_best(score)
                 ss.history.append(score)
                 ss.score_log.append({"score": score, "count": total, "date": datetime.now().strftime("%m/%d %H:%M")})
                 if len(ss.score_log) > 20: ss.score_log = ss.score_log[-20:]

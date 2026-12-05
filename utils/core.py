@@ -128,37 +128,51 @@ def _default_game_records():
         'zombie':  {'wave': 0, 'score': 0, 'kills': 0},
         'fighter': {'score': 0, 'perfects': 0},
         'sniper':  {'score': 0, 'grade': ''},
+        'terminal': {'score': 0, 'stage': 0},
+        'soccer11': {'score': 0, 'wins': 0, 'matches': 0},
+        'academy': {'score': 0},
     }
 
 def sync_user_data():
+    """세션이 소유한 필드만 해당 유저 문서에 $set으로 저장한다.
+
+    이전 구현은 users 도큐먼트 전체를 읽어 통째로 덮어썼다. 그 사이에 다른 세션
+    (게임 결과 저장 등)이 써 둔 값이 사라질 수 있어, 게임 최고기록이 저장 직후
+    유실되는 원인이 됐다. 이제는 내 필드만 갱신하고, 게임 기록처럼 각 페이지가
+    직접 DB에 쓰는 필드(game_records·dungeon_stats·marble_stats)는 건드리지 않는다.
+    """
     if 'logged_in_user' not in st.session_state: return
-    users = load_db(USERS_FILE, {})
-    uid = st.session_state.logged_in_user
-    if uid not in users: return
-    users[uid].update({
-        'cash': st.session_state.global_cash,
-        'inventory': st.session_state.inventory,
-        'equipped_title': st.session_state.equipped_title,
-        'portfolio': st.session_state.portfolio,
-        'real_estate': st.session_state.real_estate,
-        'rent_time': st.session_state.rent_time,
-        'loan': st.session_state.loan,
-        'loan_time': st.session_state.loan_time,
-        'crypto_portfolio': st.session_state.get('crypto_portfolio', {}),
-        'daily_quests': st.session_state.get('daily_quests', {}),
-        'weapon_level': st.session_state.get('weapon_level', 0),
-        'bulk_trade_date': st.session_state.get('bulk_trade_date', ''),
-        'bulk_trade_count': st.session_state.get('bulk_trade_count', 0),
-        'last_estate_reset': st.session_state.get('last_estate_reset', 0),
-        'terminal_cleared': list(st.session_state.get('terminal_cleared', set())),
-        'gacha_pity': st.session_state.get('gacha_pity', 0),
-        'dungeon_stats': st.session_state.get('dungeon_stats', _default_dungeon_stats()),
-        # ✅ [BUG FIX] marble_stats도 sync에 포함 — save_db 후 sync 덮어쓰기 방지
-        'marble_stats': st.session_state.get('marble_stats', _default_marble_stats()),
-        # ✅ [NEW] standalone 게임 최고기록 동기화
-        'game_records': st.session_state.get('game_records', _default_game_records()),
-    })
-    save_db(USERS_FILE, users)
+    uid = st.session_state.get('logged_in_user', '') if hasattr(st.session_state, 'get') else st.session_state['logged_in_user']
+    if not uid: return
+    try:
+        from utils.database import _get_col
+        col = _get_col(USERS_FILE)
+        if col is None: return
+        doc = col.find_one({"_id": "main"}, {uid: 1})
+        if not doc or uid not in doc: return
+        fields = {
+            'cash': st.session_state.get('global_cash', 0),
+            'inventory': st.session_state.get('inventory', []),
+            'equipped_title': st.session_state.get('equipped_title', '🌱 신규시민'),
+            'portfolio': st.session_state.get('portfolio', {}),
+            'real_estate': st.session_state.get('real_estate', {}),
+            'rent_time': st.session_state.get('rent_time', 0),
+            'loan': st.session_state.get('loan', 0),
+            'loan_time': st.session_state.get('loan_time', 0),
+            'crypto_portfolio': st.session_state.get('crypto_portfolio', {}),
+            'daily_quests': st.session_state.get('daily_quests', {}),
+            'weapon_level': st.session_state.get('weapon_level', 0),
+            'bulk_trade_date': st.session_state.get('bulk_trade_date', ''),
+            'bulk_trade_count': st.session_state.get('bulk_trade_count', 0),
+            'last_estate_reset': st.session_state.get('last_estate_reset', 0),
+            'terminal_cleared': sorted(str(x) for x in st.session_state.get('terminal_cleared', set())),
+            'gacha_pity': st.session_state.get('gacha_pity', 0),
+        }
+        col.update_one({"_id": "main"}, {"$set": {f"{uid}.{k}": v for k, v in fields.items()}})
+    except Exception as e:
+        import logging
+        logging.error(f"[sync_user_data] {uid} 저장 실패: {e}")
+
 
 def pull_user_data():
     """DB의 최신 상태를 강제로 현재 세션으로 불러옵니다."""
@@ -247,7 +261,9 @@ def get_online_users() -> int:
     try:
         users = load_db(USERS_FILE, {})
         now = time.time()
-        return sum(1 for u in users.values() if now - u.get('last_seen', 0) < 300)
+        return sum(1 for k, u in users.items()
+                   if k not in ("_id", "admin", "") and isinstance(u, dict)
+                   and now - u.get('last_seen', 0) < 300)
     except Exception:
         return 0
 
@@ -263,7 +279,7 @@ def count_registered_users(users_db) -> int:
         return 0
     try:
         return sum(1 for uid, ud in users_db.items()
-                   if uid not in ("_id", "admin") and isinstance(ud, dict))
+                   if uid not in ("_id", "admin", "") and isinstance(ud, dict))
     except Exception:
         return 0
 

@@ -231,15 +231,8 @@ def _save_game_result():
                 f"{uid}.dungeon_weekly": dw,
             }
             col.update_one({"_id": "main"}, {"$set": set_fields})
-            # 보상 지급
-            if d_win:
-                atomic_add_cash(uid, 200_000_000)
-                log_tx(uid, "던전", f"던전런 클리어 (점수:{d_score}, 킬:{d_kills})", 200_000_000)
-                st.toast("🏆 던전 클리어! +2억원 보상!", icon="⚔️")
-            elif d_score > 0:
-                reward = d_score * 1000
-                atomic_add_cash(uid, reward)
-                log_tx(uid, "던전", f"던전런 점수 보상 (점수:{d_score}, 킬:{d_kills})", reward)
+            # 보상은 던전 게임 화면(project_e)이 실제 플레이 결과로만 지급한다.
+            # (예전에는 URL 파라미터로 점수·승리를 넣어 현금을 무한 지급할 수 있었다.)
             update_leaderboard('dungeon', user_name, d_score)
 
     except Exception as _ge:
@@ -262,6 +255,9 @@ def _merge_game_records(stored: dict) -> dict:
         'zombie':  {'wave': 0, 'score': 0, 'kills': 0},
         'fighter': {'score': 0, 'perfects': 0},
         'sniper':  {'score': 0, 'grade': '', 'clears': []},  # clears: 클리어한 미션 인덱스 목록
+        'terminal': {'score': 0, 'stage': 0},
+        'soccer11': {'score': 0, 'wins': 0, 'matches': 0},
+        'academy': {'score': 0},
     }
     result = {}
     for key, dval in default.items():
@@ -877,7 +873,7 @@ if st.session_state.page_view == "portal":
         def _get_game_top(stat_key, val_key, val_fmt='score'):
             best_uid, best_val = '—', 0
             for _uid, _ud in _users_db_for_rank.items():
-                if _uid == 'admin': continue
+                if _uid in ('admin', '_id', '') or not isinstance(_ud, dict): continue
                 v = _ud.get(stat_key, {}).get(val_key, 0)
                 if isinstance(v, (int, float)) and v > best_val:
                     best_val, best_uid = v, _uid
@@ -891,7 +887,7 @@ if st.session_state.page_view == "portal":
         def _get_gr_top(game_key, val_key, val_fmt='score'):
             best_uid, best_val = '—', 0
             for _uid, _ud in _users_db_for_rank.items():
-                if _uid == 'admin': continue
+                if _uid in ('admin', '_id', '') or not isinstance(_ud, dict): continue
                 v = _ud.get('game_records', {}).get(game_key, {}).get(val_key, 0)
                 if isinstance(v, (int, float)) and v > best_val:
                     best_val, best_uid = v, _uid
@@ -914,7 +910,7 @@ if st.session_state.page_view == "portal":
         def _get_terminal_top():
             best_uid, best_val = '—', 0
             for _uid, _ud in _users_db_for_rank.items():
-                if _uid == 'admin': continue
+                if _uid in ('admin', '_id', '') or not isinstance(_ud, dict): continue
                 v = _ud.get('game_records', {}).get('terminal', {}).get('score', 0)
                 # fallback: terminal_cleared 리스트 길이
                 if v == 0:
@@ -1632,31 +1628,83 @@ padding:9px 14px;margin-bottom:5px;display:flex;justify-content:space-between;al
   <span style='font-weight:900;color:{_col};'>{format_korean_money(_enw)}</span>
 </div>""", unsafe_allow_html=True)
 
-                # 게임 챔피언
+                # 게임 챔피언 — 모든 미니게임을 빠짐없이 표시한다.
                 with _hc2:
                     st.markdown(f"**🎮 시즌 {_sn_num} 게임 챔피언**")
                     _gchamps = _rec.get("game_champions", {})
-                    if not _gchamps:
-                        st.caption("다음 시즌부터 자동 기록됩니다.")
-                    else:
-                        _game_order = ["racing","zombie","fighter","sniper","invest_marble","terminal","dungeon","academy","zombie_war"]
-                        _ordered_g  = [g for g in _game_order if g in _gchamps] + [g for g in _gchamps if g not in _game_order]
-                        for _gid in _ordered_g:
-                            _champ = _gchamps[_gid]
-                            _gmeta = get_game_meta(_gid)
-                            _gname = _gmeta.get("name", _gid)
-                            _guser = _html.escape(str(_champ.get("top_user","?")))
-                            try: _gdisp = _gmeta["fmt"](int(_champ.get("top_score",0)))
-                            except: _gdisp = str(_champ.get("top_score","?"))
+                    if not isinstance(_gchamps, dict):
+                        _gchamps = {}
+                    from utils.games import GAME_ORDER as _GAME_ORDER, game_meta as _game_meta, format_game_score as _fmt_game_score
+                    # 레지스트리 순서대로 전 게임 + (옛 스냅샷의) 알 수 없는 키는 뒤에
+                    _ordered_g = list(_GAME_ORDER) + [g for g in _gchamps if g not in _GAME_ORDER]
+                    for _gid in _ordered_g:
+                        _champ = _gchamps.get(_gid)
+                        if not isinstance(_champ, dict):
+                            _champ = {}
+                        try:
+                            _gscore = int(_champ.get("top_score", 0) or 0)
+                        except (TypeError, ValueError):
+                            _gscore = 0
+                        _gmeta = _game_meta(_gid)
+                        _gname = _html.escape(str(_gmeta.get("name", _gid)))
+                        _gicon = _gmeta.get("icon", "🎮")
+                        if _gscore > 0 and _champ.get("top_user"):
+                            _guser = _html.escape(str(_champ.get("top_user", "?")))
+                            _gdisp = _html.escape(_fmt_game_score(_gid, _gscore))
                             st.markdown(f"""
 <div style='background:rgba(255,255,255,0.03);border:1px solid rgba(0,229,255,0.12);border-radius:10px;
 padding:9px 14px;margin-bottom:5px;display:flex;justify-content:space-between;align-items:center;'>
-  <div><div style='font-size:0.75rem;color:#94A3B8;'>{_gname}</div>
+  <div><div style='font-size:0.75rem;color:#94A3B8;'>{_gicon} {_gname}</div>
   <div style='font-weight:700;color:#CBD5E1;'>🥇 {_guser}</div></div>
   <div style='font-weight:900;color:#00E5FF;font-size:0.9rem;'>{_gdisp}</div>
 </div>""", unsafe_allow_html=True)
+                        else:
+                            st.markdown(f"""
+<div style='background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.06);border-radius:10px;
+padding:9px 14px;margin-bottom:5px;display:flex;justify-content:space-between;align-items:center;'>
+  <div><div style='font-size:0.75rem;color:#94A3B8;'>{_gicon} {_gname}</div>
+  <div style='font-weight:700;color:#64748B;'>기록 없음</div></div>
+  <div style='font-weight:900;color:#475569;font-size:0.85rem;'>—</div>
+</div>""", unsafe_allow_html=True)
+                    if _gchamps and not _rec.get("game_champions_all_games"):
+                        st.caption("※ 이 시즌은 일부 게임의 챔피언 기록이 저장되지 않았습니다. 다음 시즌부터 전 게임이 자동 집계됩니다.")
 
 
+
+    # ── 이번 시즌 실시간 게임 챔피언 ─────────────────────────
+    st.markdown("<div class='game-section-title'>🎮 이번 시즌 게임 챔피언 (실시간)</div>", unsafe_allow_html=True)
+    st.caption("시즌이 끝나면 이 기록이 그대로 명예의 전당에 새겨집니다. 모든 미니게임이 집계됩니다.")
+    try:
+        import html as _html_live
+        from utils.games import (
+            GAME_ORDER as _LIVE_ORDER, game_meta as _live_meta,
+            format_game_score as _live_fmt, collect_game_champions as _collect_champs,
+        )
+        _live_users = _users_db if isinstance(_users_db, dict) else {}
+        _live_champs = _collect_champs(_live_users)
+        _lc = st.columns(3)
+        for _i, _gid in enumerate(_LIVE_ORDER):
+            _lm = _live_meta(_gid)
+            _le = _live_champs.get(_gid) or {}
+            _lu = str(_le.get("top_user", "") or "")
+            _ls = int(_le.get("top_score", 0) or 0)
+            with _lc[_i % 3]:
+                if _lu and _ls > 0:
+                    st.markdown(f"""
+<div style='background:rgba(255,255,255,0.04);border:1px solid rgba(0,229,255,0.18);border-radius:12px;padding:12px 14px;margin-bottom:8px;'>
+  <div style='font-size:0.76rem;color:#94A3B8;'>{_lm.get("icon","🎮")} {_html_live.escape(str(_lm.get("name", _gid)))}</div>
+  <div style='font-weight:900;color:#00E5FF;font-size:1.05rem;margin-top:4px;'>🥇 {_html_live.escape(_lu)}</div>
+  <div style='font-size:0.8rem;color:#B0BAC8;'>{_html_live.escape(_live_fmt(_gid, _ls))}</div>
+</div>""", unsafe_allow_html=True)
+                else:
+                    st.markdown(f"""
+<div style='background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.06);border-radius:12px;padding:12px 14px;margin-bottom:8px;'>
+  <div style='font-size:0.76rem;color:#94A3B8;'>{_lm.get("icon","🎮")} {_html_live.escape(str(_lm.get("name", _gid)))}</div>
+  <div style='font-weight:800;color:#64748B;font-size:0.95rem;margin-top:4px;'>기록 없음</div>
+  <div style='font-size:0.8rem;color:#475569;'>첫 기록의 주인공이 되어보세요</div>
+</div>""", unsafe_allow_html=True)
+    except Exception as _le_err:
+        st.caption("이번 시즌 게임 챔피언을 불러오지 못했습니다.")
 
     # ── 공유하기 섹션 ──────────────────────────────────────────
     st.markdown("<div class='game-section-title'>📢 친구에게 공유하기</div>", unsafe_allow_html=True)

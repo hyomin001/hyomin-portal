@@ -639,10 +639,17 @@ def load_pet(uid, users=None):
     return p
 
 def save_pet(uid, pet_data):
-    users = load_db(USERS_FILE, {})
-    if uid not in users: return
-    users[uid]['pet'] = pet_data
-    save_db(USERS_FILE, users)
+    """펫 데이터만 $set으로 저장한다 (유저 도큐먼트 전체 덮어쓰기 금지)."""
+    try:
+        from utils.database import _get_col
+        col = _get_col(USERS_FILE)
+        if col is None: return
+        doc = col.find_one({"_id": "main"}, {uid: 1})
+        if not doc or uid not in doc: return
+        col.update_one({"_id": "main"}, {"$set": {f"{uid}.pet": pet_data}})
+    except Exception as e:
+        import logging
+        logging.error(f"[save_pet] {uid} 저장 실패: {e}")
 
 def decay_stats(pet):
     now = time.time()
