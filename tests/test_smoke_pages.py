@@ -44,6 +44,18 @@ def test_portal_shows_season_and_login_button(app_at):
     assert any("로그인" in b.label for b in at.button)
 
 
+def test_portal_hud_shows_total_registered_users(app_at):
+    """메인 HUD에 라이브 접속자와 함께 총 가입자 수가 표시된다 (admin 제외)."""
+    at = app_at(page_view="portal", user="")
+    at.run()
+    assert not at.exception
+    text = " ".join(m.value for m in at.markdown)
+    assert "LIVE · 접속자" in text
+    assert "총 가입자 2명" in text          # 시드 유저: tester, rival
+    assert "누적 가입자" in text          # 하단 통계 카드와 같은 숫자
+    assert "총 가입자 3명" not in text     # admin 은 집계에서 제외
+
+
 def test_home_dashboard_renders_for_logged_in_user(app_at):
     at = app_at(page_view="universe", current_page="🏠 홈 광장 (튜토리얼)")
     at.run()

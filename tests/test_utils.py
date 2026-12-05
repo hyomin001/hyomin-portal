@@ -2,7 +2,7 @@
 """유틸리티 단위 테스트 (금액 포맷 · 순자산 · 원자적 현금 연산 · 리더보드)."""
 import time
 
-from utils.core import format_korean_money, get_net_worth
+from utils.core import format_korean_money, get_net_worth, count_registered_users
 from utils.database import (
     atomic_deduct_cash, atomic_add_cash, load_db, save_db,
     update_leaderboard, load_leaderboard, format_leaderboard_score,
@@ -53,3 +53,20 @@ def test_leaderboard_only_accepts_higher_score(fake_client):
 def test_save_db_list_roundtrip(fake_client):
     save_db("comments_db.json", [{"a": 1}])
     assert load_db("comments_db.json", []) == [{"a": 1}]
+
+
+def test_count_registered_users_excludes_admin_and_meta():
+    users = {"_id": "main", "admin": {"pw": "x"}, "tester": {"cash": 1}, "rival": {}}
+    assert count_registered_users(users) == 2
+
+
+def test_count_registered_users_safe_fallback():
+    assert count_registered_users(None) == 0
+    assert count_registered_users([]) == 0
+    assert count_registered_users("broken") == 0
+    # 값이 꼬인 항목(문자열 등)은 가입자로 세지 않는다
+    assert count_registered_users({"tester": {}, "junk": "oops"}) == 1
+
+
+def test_count_registered_users_on_seeded_db(fake_client):
+    assert count_registered_users(load_db(USERS_FILE, {})) == 2

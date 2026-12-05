@@ -10,7 +10,7 @@ from datetime import datetime
 # ==============================
 from utils.config import MARKET_FILE, USERS_FILE, KST, MESSAGES_FILE, STATS_FILE, estate_config, FORGE_DATA, SEASON_DURATION_DAYS, NEXT_SEASON_DELAY, PROMO_SEASON
 from utils.database import load_db, save_db, load_stats, save_stats, get_login_lock, set_login_lock, clear_login_lock, check_and_run_season_reset, get_game_meta
-from utils.core import hash_pw, hash_pw_bcrypt, verify_pw, is_legacy_hash, format_korean_money, get_net_worth, sync_user_data, ADMIN_HASH, ADMIN_LOGIN_ENABLED, verify_admin_password, password_problem, pull_user_data, get_online_users
+from utils.core import hash_pw, hash_pw_bcrypt, verify_pw, is_legacy_hash, format_korean_money, get_net_worth, sync_user_data, ADMIN_HASH, ADMIN_LOGIN_ENABLED, verify_admin_password, password_problem, pull_user_data, get_online_users, count_registered_users
 from utils.market_sync import run_market_sync
 from utils.css import GLOBAL_CSS
 from utils.loading_ui import inject_loading_ui
@@ -373,6 +373,7 @@ PORTAL_CSS = """
   border-bottom: 1px solid var(--border);
   padding: 8px 24px;
   display: flex; align-items: center; justify-content: space-between;
+  gap: 8px 14px; flex-wrap: wrap;
   font-size: 0.78rem; color: var(--text2);
   backdrop-filter: blur(10px);
 }
@@ -383,9 +384,17 @@ PORTAL_CSS = """
   -webkit-background-clip: text; -webkit-text-fill-color: transparent;
   letter-spacing: 3px;
 }
+.hud-stats {
+  display: inline-flex; align-items: center; gap: 14px; flex-wrap: wrap;
+}
 .hud-live {
   display: inline-flex; align-items: center; gap: 5px;
   color: var(--green); font-weight: 700;
+}
+.hud-total {
+  display: inline-flex; align-items: center; gap: 5px;
+  color: var(--cyan); font-weight: 700;
+  white-space: nowrap;
 }
 .hud-dot {
   width: 6px; height: 6px; border-radius: 50%; background: var(--green);
@@ -776,6 +785,8 @@ input::placeholder, textarea::placeholder { color: #8899bb !important; }
   }
   .hud-brand { font-size: 0.78rem; letter-spacing: 2px; }
   .hud-season { font-size: 0.72rem; }
+  .hud-stats { gap: 8px 10px; }
+  .hud-total { font-size: 0.7rem; }
 
   .hero { padding: 34px 12px 24px; }
   .hero-title { letter-spacing: 1px; }
@@ -843,15 +854,20 @@ if st.session_state.page_view == "portal":
 
     # ── 최상단 HUD ──
     _users_db = {}  # 기본값 — 아래 try 블록 실패 시 NameError 방지
+    _total_s = None  # 총 가입자 수 (집계 실패 시 None → 화면에 '—')
     try:
         _stats   = load_stats()
         _today   = datetime.now(KST).strftime("%Y-%m-%d")
         _online  = get_online_users()
         _today_v = len(_stats.get("daily_visitors", {}).get(_today, []))
         _users_db = load_db(USERS_FILE, {})   # ← 단 1회 로드, 아래 랭킹 계산에도 재사용
-        _total_s = len([u for u in _users_db if u != "admin"])
+        _total_s = count_registered_users(_users_db)  # 추가 DB 조회 없이 같은 도큐먼트에서 집계
     except:
-        _online, _today_v, _total_s = 0, 0, 0
+        _online, _today_v, _total_s = 0, 0, None
+
+    # HUD · 통계 카드용 표시 문구 (집계 실패 시 숫자 대신 '—')
+    _total_hud_txt  = f"👥 총 가입자 {_total_s:,}명" if _total_s is not None else "👥 총 가입자 —"
+    _total_card_txt = f"{_total_s:,}" if _total_s is not None else "—"
 
     # ── 게임별 1위 랭킹 수집 ──────────────────────────────────
     try:
@@ -948,7 +964,10 @@ if st.session_state.page_view == "portal":
     <div class='portal-bg'></div>
     <div class='top-hud'>
       <div class='hud-brand'>HYOMIN PORTAL</div>
-      <div class='hud-live'><div class='hud-dot'></div> LIVE · 접속자 {_online}명</div>
+      <div class='hud-stats'>
+        <div class='hud-live'><div class='hud-dot'></div> LIVE · 접속자 {_online}명</div>
+        <div class='hud-total'>{_total_hud_txt}</div>
+      </div>
       <div class='hud-season'>🏆 {_season_label}</div>
       <div style='color:var(--text2);font-size:0.78rem;'>{hud_user_txt}</div>
     </div>
@@ -1314,7 +1333,7 @@ if st.session_state.page_view == "portal":
       </div>
       <div class="stat-card">
         <div class="stat-icon">👥</div>
-        <div class="stat-value">{_total_s}</div>
+        <div class="stat-value">{_total_card_txt}</div>
         <div class="stat-label">누적 가입자</div>
       </div>
       <div class="stat-card volume">

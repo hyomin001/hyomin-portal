@@ -251,3 +251,19 @@ def get_online_users() -> int:
     except Exception:
         return 0
 
+
+def count_registered_users(users_db) -> int:
+    """users 도큐먼트에서 운영 계정(admin)을 뺀 실제 가입자 수.
+
+    이미 메모리에 올라온 유저 도큐먼트를 그대로 세므로 추가 DB 조회가 없다.
+    (메인 화면은 랭킹 집계를 위해 users 도큐먼트를 한 번 로드해 두고 재사용한다.)
+    도큐먼트 형식이 깨졌거나(None·리스트 등) 값이 이상하면 0으로 안전 폴백한다.
+    """
+    if not isinstance(users_db, dict):
+        return 0
+    try:
+        return sum(1 for uid, ud in users_db.items()
+                   if uid not in ("_id", "admin") and isinstance(ud, dict))
+    except Exception:
+        return 0
+
